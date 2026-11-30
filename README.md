@@ -19,9 +19,11 @@ wants your documents, or a stack of Elasticsearch, Postgres and a queue to keep 
 Stacks is the other answer: a folder of originals, a text copy of each one, and one
 SQLite file with a full-text index.
 
-It is built so that **you and an agent can share the same library**. A human runs
-`lib search` at a terminal; an agent calls the same query over MCP; both read the same
-index and the same citations.
+It is built so that **you and several agents can share the same library**. A human runs
+`lib search` at a terminal; agents call the same query over MCP or HTTP. One index, one
+set of citations, many readers at once — SQLite in WAL mode, with writes serialised.
+Each agent gets its own token and scope, and every write is logged with the name of the
+client that made it.
 
 ## What you get
 
@@ -31,8 +33,9 @@ index and the same citations.
 - **One core, three surfaces.** `libcore.py` does extraction, chunking, storage and
   search. The CLI, the REST API and the MCP tools all import it, so behaviour cannot
   drift between them.
-- **Built for agents.** A token per client, read or write scope, an append-only audit
-  line for every ingest and delete, and an MCP endpoint any agent can speak.
+- **Built for agents, plural.** A token per client, read or write scope, an append-only
+  audit line naming the client behind every ingest and delete, and an MCP endpoint any
+  number of agents can query at the same time.
 - **Refresh without lying.** `lib diff` shows what changed in a source; `ingest --replace`
   swaps the copy in one step and keeps the provenance.
 - **Nothing to operate.** Python, SQLite, one systemd unit. No search cluster, no queue,

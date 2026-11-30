@@ -14,6 +14,10 @@ It prints a 48-character token once. Give an agent that only reads a `--scopes r
 token instead; it can search and read but not ingest or delete. Tokens are re-read on
 every request, so a new one works immediately — no restart.
 
+Give each agent its own token rather than sharing one. Nothing limits how many agents
+use the server at once — reads are concurrent, writes are serialised by SQLite — and a
+token per agent is what makes the audit trail say who stored or deleted what.
+
 ## 2. Point a client at it
 
 The endpoint is plain Streamable HTTP with a bearer token, so any MCP client that supports

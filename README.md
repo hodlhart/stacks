@@ -2,11 +2,11 @@
 
 ![Stacks](assets/banner.svg)
 
+[![ci](https://github.com/hodlhart/stacks/actions/workflows/ci.yml/badge.svg)](https://github.com/hodlhart/stacks/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Platform: Linux](https://img.shields.io/badge/platform-linux-lightgrey.svg)](#requirements)
 [![MCP: streamable HTTP](https://img.shields.io/badge/MCP-streamable%20HTTP-6f42c1.svg)](#hermes-integration)
-[![Tests](https://img.shields.io/badge/tests-8%20passing-brightgreen.svg)](tests/test_libcore.py)
+[![tag](https://img.shields.io/github/v/tag/hodlhart/stacks)](https://github.com/hodlhart/stacks/tags)
 
 A small, self-hosted document library for people and the agents that work for them.
 

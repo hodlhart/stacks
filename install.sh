@@ -165,11 +165,11 @@ fi
 # ----------------------------------------------------------------- wrappers
 cat > /usr/local/bin/lib <<EOF
 #!/bin/sh
-exec "$PREFIX/venv/bin/python" "$PREFIX/bin/lib" "\$@"
+LIBRARY_ROOT="\${LIBRARY_ROOT:-$DATA}" exec "$PREFIX/venv/bin/python" "$PREFIX/bin/lib" "\$@"
 EOF
 cat > /usr/local/bin/lib-remote <<EOF
 #!/bin/sh
-exec "$PREFIX/venv/bin/python" "$PREFIX/bin/lib-remote" "\$@"
+STACKS_URL="\${STACKS_URL:-http://127.0.0.1:$PORT}" exec "$PREFIX/venv/bin/python" "$PREFIX/bin/lib-remote" "\$@"
 EOF
 cat > /usr/local/bin/stacks-token <<EOF
 #!/bin/sh

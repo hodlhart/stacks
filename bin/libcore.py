@@ -535,16 +535,14 @@ def delete_doc(ref):
 
 
 def list_docs(domain=None, limit=500, offset=0):
-    """Light listing for other surfaces (HTTP/MCP)."""
+    """Light listing for other surfaces (HTTP/MCP), including provenance."""
     db = connect()
-    if domain:
-        rows = db.execute("select id,title,domain,kind,words,added_at from docs"
-                          " where domain=? order by added_at desc limit ? offset ?",
-                          (domain, limit, offset)).fetchall()
-    else:
-        rows = db.execute("select id,title,domain,kind,words,added_at from docs"
-                          " order by added_at desc limit ? offset ?",
-                          (limit, offset)).fetchall()
+    sql = ("select id,title,domain,kind,words,added_at,fetched_at,source_url from docs"
+           + (" where domain=?" if domain else "")
+           + " order by added_at desc limit ? offset ?")
+    args = ((domain,) if domain else ()) + (limit, offset)
+    rows = db.execute(sql, args).fetchall()
     db.close()
     return [{"doc_id": f"doc:{r[0]}", "title": r[1], "domain": r[2], "kind": r[3],
-             "words": r[4], "added_at": r[5]} for r in rows]
+             "words": r[4], "added_at": r[5], "fetched_at": r[6],
+             "source_url": r[7]} for r in rows]

@@ -2,9 +2,9 @@
 """stacks-token - manage bearer tokens for a Stacks server.
 
     stacks-token list
-    stacks-token add hermes --scopes read,write
-    stacks-token rotate hermes
-    stacks-token remove hermes
+    stacks-token add agent --scopes read,write
+    stacks-token rotate agent
+    stacks-token remove agent
 
 The server re-reads the token file on every request, so changes apply at once.
 Run as root, or as the user that owns the file.

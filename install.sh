@@ -2,7 +2,7 @@
 # Stacks one-step installer.
 #
 #   sudo ./install.sh                  # install or upgrade in place
-#   sudo ./install.sh --data /srv/stacks --port 8765
+#   sudo ./install.sh --data /mnt/library --port 8765
 #   sudo ./install.sh --uninstall      # keep documents
 #   sudo ./install.sh --uninstall --purge
 #
@@ -265,7 +265,7 @@ if [ -n "$FRESH_TOKEN" ]; then
     $FRESH_TOKEN
 
   It is shown once and stored only in $CONF/tokens.json.
-  For Hermes, see "Hermes integration" in README.md.
+  To connect an agent, see docs/mcp.md.
 
 EOF
 else

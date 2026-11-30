@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "stacks": {
+      "type": "http",
+      "url": "http://stacks.lan:8765/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}

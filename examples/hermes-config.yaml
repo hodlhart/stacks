@@ -1,9 +1,0 @@
-# Copy this block into ~/.hermes/config.yaml, then restart Hermes.
-# Create the token first:  sudo stacks-token add hermes --scopes read,write
-mcp_servers:
-  stacks:
-    url: "http://stacks.lan:8765/mcp"
-    headers:
-      Authorization: "Bearer REPLACE_WITH_TOKEN"
-    timeout: 60
-    connect_timeout: 20

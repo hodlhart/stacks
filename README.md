@@ -12,8 +12,6 @@
   <a href="https://github.com/hodlhart/stacks/tags"><img src="https://img.shields.io/github/v/tag/hodlhart/stacks" alt="latest tag"></a>
 </p>
 
-![A session: stats, search and verify](assets/session.svg)
-
 ## Why
 
 Files are easy to keep and hard to find. The usual answer is a hosted service that
@@ -204,7 +202,7 @@ What you store is your responsibility, the same as any folder on your disk. The
 
 | Page | What is in it |
 |---|---|
-| [MCP server](docs/mcp.md) | Hermes integration, other MCP clients, read-only tokens |
+| [MCP server](docs/mcp.md) | Endpoint, tokens, client config, read-only agents |
 | [REST API](docs/api.md) | Endpoints, scopes, status codes |
 | [Configuration](docs/configuration.md) | Environment variables, allowed hosts |
 | [Operations](docs/operations.md) | Security posture, backup and restore, on-disk layout |

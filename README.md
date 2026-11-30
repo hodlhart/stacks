@@ -209,6 +209,17 @@ What you store is your responsibility, the same as any folder on your disk. The
 | [Docker](docs/docker.md) | Image, compose file, first token |
 | [Changelog](CHANGELOG.md) | What changed, and when |
 
+## Legal
+
+Stacks is MIT-licensed software. It ships no content and no index — everything in a
+library was put there by whoever runs it. Indexing a document does not grant rights to
+it: you need to be allowed to hold the copy you hand to Stacks, and to keep the extracted
+text. The intended use is private search of material you lawfully have; redistributing
+extracted text or an index is not something this project does or helps you do.
+
+The name is used for this project only, and it is not affiliated with any other product
+or project of the same name.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

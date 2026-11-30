@@ -1,5 +1,3 @@
-# Stacks
-
 <h1 align="center">
   <img src="assets/logo.jpg" width="420" alt="Stacks">
 </h1>

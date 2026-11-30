@@ -96,6 +96,7 @@ lib open doc:ID          # metadata
 lib read doc:ID          # full text
 lib read chunk:ID:N      # one chunk
 lib rm doc:ID            # delete document, text and original
+lib diff doc:ID --file new.html   # what changed since this copy was stored
 lib stats
 ```
 
@@ -107,10 +108,40 @@ Supported inputs: `.pdf`, `.md`, `.markdown`, `.txt`, `.html`, `.htm`, `.docx`.
 An ingest that yields no text (empty file, scanned PDF with no text layer) is rejected
 rather than stored: an empty document looks citable while holding nothing.
 
+### Keeping sources current
+
+`diff` compares a stored document against a newer copy of the same source and writes
+nothing. The stored original is re-extracted before comparing, so chunk overlap can never
+show up as a change.
+
+```bash
+lib diff doc:0099a5f9beff --file ~/Downloads/quality-profiles.html
+lib diff doc:0099a5f9beff --text "$(curl -s https://example.com/page)"
+lib diff doc:0099a5f9beff --file new.html --exit-code   # exit 1 when anything changed
+```
+
+It prints a unified diff plus a one-line summary: `+12 -3 lines, 2 hunks, 1841 -> 1869 words`.
+`--ignore-whitespace` suppresses reformatting noise, and `--max-lines` caps how much diff
+comes back (the summary still reflects the whole change).
+
+Refreshing is deliberately two steps, because replacing a document changes what every
+citation to it means:
+
+```bash
+lib diff doc:0099a5f9beff --file new.html --exit-code || {
+  lib rm doc:0099a5f9beff
+  lib ingest new.html --domain arr --source-url https://example.com/page --title "Quality profiles"
+}
+```
+
+The same check is available to agents as `POST /api/doc/<id>/diff` and the
+`diff_document` MCP tool. Stacks still never fetches a URL itself: the caller brings
+the bytes.
+
 ## Hermes integration
 
 Stacks exposes an MCP server over Streamable HTTP at `/mcp`. Hermes registers it as a
-normal MCP server and gets six tools.
+normal MCP server and gets seven tools.
 
 ### 1. Create a token for Hermes
 
@@ -146,8 +177,8 @@ journalctl -u hermes-gateway -n 100 | grep -i mcp
 ```
 
 The tools appear as `mcp__stacks__search`, `mcp__stacks__get_document`,
-`mcp__stacks__get_chunk`, `mcp__stacks__stats`, `mcp__stacks__list_documents` and
-`mcp__stacks__ingest_text`. Note the **double underscores** — Hermes namespaces MCP tools
+`mcp__stacks__get_chunk`, `mcp__stacks__stats`, `mcp__stacks__list_documents`,
+`mcp__stacks__ingest_text` and `mcp__stacks__diff_document`. Note the **double underscores** — Hermes namespaces MCP tools
 as `mcp__<server>__<tool>`.
 
 Ask the agent to call `mcp__stacks__stats`. A correct answer looks like

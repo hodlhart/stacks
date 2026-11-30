@@ -163,6 +163,35 @@ def cmd_rm(a):
         print(f"- {res['doc_id']} deleted ({len(res.get('removed', []))} file(s))")
 
 
+def cmd_diff(a):
+    if a.file:
+        path = Path(a.file).expanduser()
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            print(f"lib: cannot read {path}: {exc}", file=sys.stderr)
+            sys.exit(1)
+        payload = {"content_b64": base64.b64encode(data).decode(), "filename": path.name}
+    else:
+        payload = {"content": a.text}
+    payload.update({"context": a.context, "max_lines": a.max_lines,
+                    "ignore_whitespace": a.ignore_whitespace})
+    res = api("POST", f"/api/doc/{urllib.parse.quote(short_id(a.ref))}/diff", payload)
+    if a.json:
+        print(json.dumps(res, indent=1))
+    elif not res.get("changed"):
+        print(f"= {res['doc_id']} unchanged ({res['stored_words']} words)")
+    else:
+        print(f"~ {res['doc_id']} changed: +{res['added']} -{res['removed']} lines, "
+              f"{res['hunks']} hunk(s), {res['stored_words']} -> {res['candidate_words']} words")
+        if res.get("truncated"):
+            print(f"  (diff truncated at {a.max_lines} lines)")
+        print()
+        print(res["diff"])
+    if a.exit_code and res.get("changed"):
+        sys.exit(1)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="lib", description="agent-friendly document library")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -200,6 +229,18 @@ def main():
     p.add_argument("ref")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_rm)
+
+    p = sub.add_parser("diff", help="compare a stored document with a newer copy of its source")
+    p.add_argument("ref")
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--file", help="candidate revision (pdf, html, md, txt, docx)")
+    src.add_argument("--text", help="candidate revision as literal text")
+    p.add_argument("--context", type=int, default=3)
+    p.add_argument("--max-lines", type=int, default=400)
+    p.add_argument("--ignore-whitespace", action="store_true")
+    p.add_argument("--exit-code", action="store_true", help="exit 1 when the document changed")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_diff)
 
     p = sub.add_parser("stats", help="library size")
     p.add_argument("--json", action="store_true")

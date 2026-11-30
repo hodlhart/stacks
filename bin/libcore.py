@@ -19,6 +19,11 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
+try:
+    import difflib
+except ImportError:  # pragma: no cover - stdlib always present
+    difflib = None
+
 CHUNK_WORDS = 650
 OVERLAP_WORDS = 80
 
@@ -420,6 +425,84 @@ def read_chunk(ref, full=False):
         return None
     return {"doc_id": f"doc:{doc_id}",
             "text": "\n\n".join(f"## {h}\n\n{t}" if h else t for _, h, t in rows)}
+
+
+def _raw_text(path):
+    """Extract a file to plain text without chunking, for comparisons."""
+    fn = EXTRACTORS.get(Path(path).suffix.lower())
+    if not fn:
+        return None
+    try:
+        blocks = fn(path)
+    except Exception as exc:
+        print(f"extract failed: {path}: {exc}", file=sys.stderr)
+        return None
+    return "\n\n".join(b["text"].strip() for b in blocks if b["text"].strip())
+
+
+def _raw_text_bytes(data, filename):
+    ext = Path(filename).suffix.lower()
+    if ext not in EXTRACTORS or not data:
+        return None
+    fd, name = tempfile.mkstemp(suffix=ext)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        return _raw_text(name)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def diff_doc(ref, new_text, context=3, max_lines=400, ignore_whitespace=False):
+    """Compare a stored document with a candidate revision of the same source.
+
+    The comparison re-extracts the stored original rather than reading the chunked
+    text file, so chunk overlap cannot show up as a change. Returns whether anything
+    changed, how many lines were added and removed, and a unified diff.
+    """
+    meta = open_doc(ref)
+    if not meta:
+        return None
+    original = Path(meta["original"])
+    old_text = _raw_text(original) if original.exists() else None
+    if old_text is None:
+        return {"error": f"cannot re-extract stored original for {meta['doc_id']}"}
+    new_text = new_text or ""
+    old_lines, new_lines = old_text.splitlines(), new_text.splitlines()
+    if ignore_whitespace:
+        old_cmp = [re.sub(r"[ \t]+", " ", ln).strip() for ln in old_lines]
+        new_cmp = [re.sub(r"[ \t]+", " ", ln).strip() for ln in new_lines]
+    else:
+        old_cmp, new_cmp = old_lines, new_lines
+    diff = list(difflib.unified_diff(
+        old_cmp, new_cmp, fromfile=f"{meta['doc_id']} (stored)", tofile="candidate",
+        n=max(0, int(context)), lineterm=""))
+    added = sum(1 for ln in diff if ln.startswith("+") and not ln.startswith("+++"))
+    removed = sum(1 for ln in diff if ln.startswith("-") and not ln.startswith("---"))
+    limit = max(0, int(max_lines))
+    shown = diff[:limit] if limit else diff
+    return {
+        "doc_id": meta["doc_id"],
+        "title": meta["title"],
+        "source_url": meta.get("source_url", ""),
+        "changed": bool(diff),
+        "added": added,
+        "removed": removed,
+        "hunks": sum(1 for ln in diff if ln.startswith("@@")),
+        "stored_words": len(old_text.split()),
+        "candidate_words": len(new_text.split()),
+        "truncated": len(shown) < len(diff),
+        "diff": "\n".join(shown),
+    }
+
+
+def diff_bytes(ref, data, filename, **kwargs):
+    """Compare a stored document with a candidate file held in memory."""
+    text = _raw_text_bytes(data, filename)
+    if text is None:
+        return {"error": f"unsupported or unreadable candidate: {filename}"}
+    return diff_doc(ref, text, **kwargs)
 
 
 def delete_doc(ref):

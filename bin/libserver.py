@@ -219,6 +219,50 @@ async def api_ingest(request):
     return JSONResponse({"doc_id": f"doc:{result['id']}", **result})
 
 
+async def api_diff(request):
+    """Compare a stored document with a candidate revision of the same source."""
+    who, err = _require(request)
+    if err:
+        return err
+    ref = request.path_params["doc_id"]
+    raw = await request.body()
+    if len(raw) > MAX_BODY:
+        return _deny(413, f"body exceeds {MAX_BODY} bytes")
+    try:
+        payload = json.loads(raw or b"{}")
+    except ValueError:
+        return _deny(400, "invalid json")
+    try:
+        context = max(0, min(int(payload.get("context", 3)), 50))
+        max_lines = max(0, min(int(payload.get("max_lines", 400)), 5000))
+    except (TypeError, ValueError):
+        return _deny(400, "context and max_lines must be integers")
+    options = {"context": context, "max_lines": max_lines,
+               "ignore_whitespace": bool(payload.get("ignore_whitespace", False))}
+
+    if "content_b64" in payload:
+        try:
+            data = base64.b64decode(payload["content_b64"], validate=True)
+        except Exception:  # noqa: BLE001
+            return _deny(400, "content_b64 is not valid base64")
+        res = libcore.diff_bytes(ref, data, payload.get("filename") or "candidate.txt",
+                                 **options)
+    elif "content" in payload:
+        res = libcore.diff_doc(ref, str(payload.get("content") or ""), **options)
+    else:
+        return _deny(400, "content or content_b64 is required")
+    if res is None:
+        return _deny(404, "no such document")
+    if "error" in res:
+        return _deny(422, res["error"])
+    _audit({
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "client": who, "action": "diff", "doc_id": res["doc_id"],
+        "changed": res["changed"], "added": res["added"], "removed": res["removed"],
+    })
+    return JSONResponse(res)
+
+
 # ------------------------------------------------------------------- MCP
 mcp = MCPServer(
     name="stacks",
@@ -271,6 +315,24 @@ def get_chunk(doc_id: str, ord: int) -> dict:
     if not body:
         return {"error": f"no chunk {ord} in {doc_id}"}
     return body
+
+
+@mcp.tool()
+def diff_document(doc_id: str, content: str, context: int = 3, max_lines: int = 200) -> dict:
+    """Compare a stored document with a newer copy of the same text.
+
+    The stored original is re-extracted for the comparison, so chunk overlap never
+    counts as a change. Returns changed, added and removed line counts, and a
+    unified diff — check what moved before replacing a source document.
+    """
+    res = libcore.diff_doc(
+        doc_id, content,
+        context=max(0, min(int(context or 3), 20)),
+        max_lines=max(0, min(int(max_lines or 200), 2000)),
+    )
+    if not res:
+        return {"error": f"no such document: {doc_id}"}
+    return res
 
 
 @mcp.tool()
@@ -398,6 +460,7 @@ app = Starlette(
         Route("/api/stats", api_stats),
         Route("/api/search", api_search),
         Route("/api/docs", api_docs),
+        Route("/api/doc/{doc_id:path}/diff", api_diff, methods=["POST"]),
         Route("/api/doc/{doc_id:path}", api_delete_doc, methods=["DELETE"]),
         Route("/api/doc/{doc_id:path}", api_doc),
         Route("/api/chunk/{doc_id}/{ord}", api_chunk),

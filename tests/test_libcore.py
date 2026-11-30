@@ -90,6 +90,43 @@ class CoreTest(unittest.TestCase):
         for key in ("documents", "chunks", "words", "bytes", "domains", "root"):
             self.assertIn(key, s)
 
+    def test_diff_identical(self):
+        self.write("a.md", "line one\nline two\n")
+        res = libcore.ingest(str(self.root / "a.md"), domain="garden")
+        out = libcore.diff_doc(res["id"], "line one\nline two\n")
+        self.assertFalse(out["changed"])
+        self.assertEqual(out["added"], 0)
+        self.assertEqual(out["removed"], 0)
+
+    def test_diff_reports_change(self):
+        self.write("b.md", "alpha\nbeta\ngamma\n")
+        res = libcore.ingest(str(self.root / "b.md"), domain="garden")
+        out = libcore.diff_doc(res["id"], "alpha\nBETA\ngamma\ndelta\n")
+        self.assertTrue(out["changed"])
+        self.assertEqual(out["added"], 2)
+        self.assertEqual(out["removed"], 1)
+        self.assertIn("+BETA", out["diff"])
+        self.assertIn("@@", out["diff"])
+
+    def test_diff_unknown_document(self):
+        self.assertIsNone(libcore.diff_doc("deadbeef0000", "anything"))
+
+    def test_diff_truncates(self):
+        self.write("c.md", "\n".join(f"line {i}" for i in range(300)))
+        res = libcore.ingest(str(self.root / "c.md"), domain="garden")
+        candidate = "\n".join(f"other {i}" for i in range(300))
+        out = libcore.diff_doc(res["id"], candidate, max_lines=10)
+        self.assertTrue(out["truncated"])
+        self.assertEqual(len(out["diff"].splitlines()), 10)
+
+    def test_diff_from_file(self):
+        self.write("d.md", "first\nsecond\n")
+        res = libcore.ingest(str(self.root / "d.md"), domain="garden")
+        candidate = self.write("d-v2.md", "first\nsecond\nthird\n")
+        out = libcore.diff_bytes(res["id"], candidate.read_bytes(), candidate.name)
+        self.assertTrue(out["changed"])
+        self.assertEqual(out["added"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

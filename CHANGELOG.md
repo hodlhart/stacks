@@ -13,6 +13,8 @@ First public release.
 - ~650-word chunks with 80-word overlap, indexed in SQLite FTS5 (WAL mode).
 - BM25 search with domain and date filters, whole-document and per-chunk reads.
 - Delete removes the index rows, extracted text, sidecar and original together.
+- Diff compares a stored document with a newer copy of its source: unified output,
+  added/removed/hunk counts, `--exit-code` for scripts, and no writes.
 - Ingest is idempotent by content hash; a matching sidecar restores the original
   title, domain and source URL instead of collapsing it into `inbox`.
 - Empty files and text-free scans are rejected rather than stored.
@@ -23,8 +25,8 @@ First public release.
 - `lib-remote` — same commands over HTTP, standard library only.
 - REST API with bearer tokens scoped `read` or `write`, plus `DELETE /api/doc/<id>`.
 - MCP server over Streamable HTTP with `search`, `get_document`, `get_chunk`,
-  `stats`, `list_documents` and `ingest_text`.
-- Audit log at `/var/log/stacks/ingest.jsonl` for every ingest and delete.
+  `diff_document`, `stats`, `list_documents` and `ingest_text`.
+- Audit log at `/var/log/stacks/ingest.jsonl` for every ingest, diff and delete.
 
 **Operations**
 

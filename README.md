@@ -93,6 +93,7 @@ configuration are left alone.
 lib ingest FILE|DIR [--domain NAME] [--tags a,b] [--source-url URL] [--title TEXT]
 lib search "query" [--limit 8] [--domain NAME] [--since YYYY-MM-DD] [--json]
 lib open doc:ID          # metadata
+lib ls --domain arr      # documents, newest first, with source URLs
 lib read doc:ID          # full text
 lib read chunk:ID:N      # one chunk
 lib rm doc:ID            # delete document, text and original

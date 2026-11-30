@@ -219,7 +219,7 @@ def _previous_meta(doc_id, sha):
 
 
 def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="",
-                 source_path=""):
+                 source_path="", replace=None, dry_run=False):
     """Store one document from memory. Returns the same dict shape as ingest()."""
     ext = Path(filename).suffix.lower()
     if ext not in EXTRACTORS:
@@ -234,6 +234,25 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
         db.close()
         return {"id": doc_id, "title": row[0], "path": source_path or filename,
                 "status": "duplicate"}
+
+    # Replacement keeps the identity of the document the caller named: provenance is
+    # inherited, and the old copy is removed only after the new one is safely stored.
+    target = None
+    if replace:
+        target = open_doc(replace)
+        if not target:
+            db.close()
+            return {"status": "error", "error": f"no such document to replace: {replace}"}
+        title = title or target["title"]
+        if domain == "inbox":
+            domain = target["domain"]
+        source_url = source_url or target.get("source_url", "")
+        if not tags:
+            sidecar = meta_dir() / f"{target['doc_id'].split(':')[1]}.json"
+            try:
+                tags = json.loads(sidecar.read_text()).get("tags", [])
+            except (OSError, ValueError):
+                tags = []
 
     prev = _previous_meta(doc_id, sha)
     tmp_name = None
@@ -278,6 +297,12 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
     fetched_at = (prev or {}).get("fetched_at") or now
     added_at = (prev or {}).get("added_at") or now
 
+    if dry_run:
+        db.close()
+        return {"id": doc_id, "title": title, "domain": domain, "chunks": len(chunks),
+                "words": words, "status": "dry-run",
+                "would_replace": target["doc_id"] if target else None}
+
     for d in (orig_dir() / domain, text_dir(), meta_dir()):
         d.mkdir(parents=True, exist_ok=True)
 
@@ -300,6 +325,7 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
         "sha256": sha, "size": len(data), "words": words, "pages": pages,
         "tags": list(tags), "original": str(dest.relative_to(_root)),
         "source_path": source_path or (prev or {}).get("source_path", ""),
+        "replaces": target["doc_id"] if target else "",
     }, indent=1))
 
     db.execute("insert into docs values(?,?,?,?,?,?,?,?,?,?,?,?,?)", (
@@ -314,11 +340,14 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
                " from chunks where doc_id=?", (doc_id,))
     db.commit()
     db.close()
+    if target:
+        delete_doc(target["doc_id"])
     return {"id": doc_id, "title": title, "chunks": len(chunks), "words": words,
-            "status": "ok"}
+            "status": "ok", "replaced": target["doc_id"] if target else None}
 
 
-def ingest(path, domain="inbox", tags=(), source_url="", title=""):
+def ingest(path, domain="inbox", tags=(), source_url="", title="", replace=None,
+           dry_run=False):
     src = Path(path).expanduser()
     if not src.is_file():
         return None
@@ -327,11 +356,11 @@ def ingest(path, domain="inbox", tags=(), source_url="", title=""):
         print(f"skip (unsupported): {src}", file=sys.stderr)
         return None
     return ingest_bytes(src.read_bytes(), src.name, domain, tags, source_url, title,
-                        source_path=str(src))
+                        source_path=str(src), replace=replace, dry_run=dry_run)
 
 
 # ---------------------------------------------------------------- search
-def search(query, limit=8, domain=None, since=None, full=False):
+def search(query, limit=8, domain=None, since=None, full=False, tag=None):
     db = connect()
     sql = """select c.id, c.doc_id, c.ord, c.heading, c.page_from, c.page_to,
                     d.title, d.domain, d.path, d.source_url, d.fetched_at,
@@ -348,6 +377,9 @@ def search(query, limit=8, domain=None, since=None, full=False):
     if since:
         sql += " and d.added_at >= ?"
         params.append(since)
+    if tag:
+        sql += " and ',' || d.tags || ',' like ?"
+        params.append(f"%,{tag},%")
     sql += " order by score limit ?"
     params.append(limit)
     try:
@@ -534,15 +566,58 @@ def delete_doc(ref):
             "removed": removed, "missing": missing}
 
 
-def list_docs(domain=None, limit=500, offset=0):
+def list_docs(domain=None, limit=500, offset=0, tag=None):
     """Light listing for other surfaces (HTTP/MCP), including provenance."""
     db = connect()
+    where, args = [], []
+    if domain:
+        where.append("domain=?")
+        args.append(domain)
+    if tag:
+        where.append("',' || tags || ',' like ?")
+        args.append(f"%,{tag},%")
     sql = ("select id,title,domain,kind,words,added_at,fetched_at,source_url from docs"
-           + (" where domain=?" if domain else "")
+           + (" where " + " and ".join(where) if where else "")
            + " order by added_at desc limit ? offset ?")
-    args = ((domain,) if domain else ()) + (limit, offset)
-    rows = db.execute(sql, args).fetchall()
+    rows = db.execute(sql, tuple(args) + (limit, offset)).fetchall()
     db.close()
     return [{"doc_id": f"doc:{r[0]}", "title": r[1], "domain": r[2], "kind": r[3],
              "words": r[4], "added_at": r[5], "fetched_at": r[6],
              "source_url": r[7]} for r in rows]
+
+
+def verify():
+    """Check the search index and the stored files against each other.
+
+    Runs FTS5's own integrity check, then compares every row with its text file and
+    original (existence and sha256), and reports files that no row claims.
+    """
+    db = connect()
+    problems = {"missing_text": [], "missing_original": [],
+                "hash_mismatch": [], "orphan_files": []}
+    try:
+        db.execute("insert into chunks_fts(chunks_fts) values('integrity-check')")
+        fts = "ok"
+    except sqlite3.DatabaseError as exc:
+        fts = f"failed: {exc}"
+    rows = db.execute("select id, path, sha256 from docs").fetchall()
+    db.close()
+
+    known = set()
+    for doc_id, path, sha in rows:
+        known.add(doc_id)
+        if not (text_dir() / f"{doc_id}.md").exists():
+            problems["missing_text"].append(doc_id)
+        original = _root / path
+        if not original.exists():
+            problems["missing_original"].append(doc_id)
+        elif hashlib.sha256(original.read_bytes()).hexdigest() != sha:
+            problems["hash_mismatch"].append(doc_id)
+
+    seen = ({p.stem for p in meta_dir().glob("*.json")}
+            | {p.stem for p in text_dir().glob("*.md")})
+    problems["orphan_files"] = sorted(seen - known)
+    counts = {key: len(value) for key, value in problems.items()}
+    return {"fts": fts, "documents": len(rows), "counts": counts,
+            "problems": {key: value[:20] for key, value in problems.items()},
+            "ok": fts == "ok" and not any(counts.values())}

@@ -2,6 +2,34 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.2.0 — 2026-11-30
+
+**Core**
+
+- `ingest --replace doc:<id>`: one-step refresh. The new copy inherits title, domain,
+  source URL and tags; the old row and files are removed only after the new one is
+  stored, and the sidecar records `replaces`.
+- `ingest --dry-run`: extract and chunk without writing, reporting chunks and words.
+- `verify()`: FTS5 integrity check, missing text or originals, sha256 mismatches, and
+  files that no row claims.
+- `search --tag` and `ls --tag`: tags are queryable instead of write-only.
+- `list_docs` returns `source_url` and `fetched_at`, so a refresher knows what to
+  refetch and how old the copy is.
+- `lib ls`: the local CLI had no listing verb at all.
+
+**Surfaces**
+
+- `POST /api/doc/<id>/diff`, `GET /api/verify`, and `replace` / `dry_run` on
+  `/api/ingest`; `tag` on `/api/search` and `/api/docs`.
+- MCP gains `diff_document` and `verify_library`, plus `replace_doc` on `ingest_text`
+  and `tag` on `search`.
+
+**Distribution**
+
+- Dockerfile and compose file, tested end to end: health, first token, ingest, verify.
+- README split into `docs/` (MCP, API, configuration, operations, Docker).
+- A recorded terminal session in the README.
+
 ## 0.1.0 — 2026-11-30
 
 First public release.

@@ -127,6 +127,53 @@ class CoreTest(unittest.TestCase):
         self.assertTrue(out["changed"])
         self.assertEqual(out["added"], 1)
 
+    def test_replace_keeps_provenance(self):
+        first = self.write("first.md", "old content about orchards\n")
+        res = libcore.ingest(str(first), domain="garden", tags=["fruit"],
+                             source_url="https://example.com/x", title="Orchard notes")
+        second = self.write("second.md", "new content about orchards and frost\n")
+        out = libcore.ingest(str(second), replace=res["id"])
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["replaced"], f"doc:{res['id']}")
+        self.assertNotEqual(out["id"], res["id"])
+        meta = libcore.open_doc(out["id"])
+        self.assertEqual(meta["title"], "Orchard notes")
+        self.assertEqual(meta["domain"], "garden")
+        self.assertEqual(meta["source_url"], "https://example.com/x")
+        self.assertIsNone(libcore.open_doc(res["id"]))
+        self.assertEqual(libcore.stats()["documents"], 1)
+
+    def test_replace_missing_document(self):
+        path = self.write("x.md", "anything\n")
+        out = libcore.ingest(str(path), replace="deadbeef0000")
+        self.assertEqual(out["status"], "error")
+
+    def test_dry_run_writes_nothing(self):
+        path = self.write("dry.md", "dry run body\n")
+        out = libcore.ingest(str(path), domain="garden", dry_run=True)
+        self.assertEqual(out["status"], "dry-run")
+        self.assertEqual(out["chunks"], 1)
+        self.assertEqual(libcore.stats()["documents"], 0)
+        self.assertFalse((self.root / "originals" / "garden").exists())
+
+    def test_tag_filter(self):
+        p1 = self.write("t1.md", "shared word alpha")
+        p2 = self.write("t2.md", "shared word beta")
+        libcore.ingest(str(p1), domain="garden", tags=["fruit"])
+        libcore.ingest(str(p2), domain="garden", tags=["tools"])
+        self.assertEqual(len(libcore.search("shared", tag="fruit")), 1)
+        self.assertEqual(len(libcore.list_docs(tag="fruit")), 1)
+        self.assertEqual(len(libcore.list_docs(tag="nope")), 0)
+
+    def test_verify_clean_then_broken(self):
+        p = self.write("v.md", "verify body\n")
+        res = libcore.ingest(str(p), domain="garden")
+        self.assertTrue(libcore.verify()["ok"])
+        (self.root / "text" / f"{res['id']}.md").unlink()
+        out = libcore.verify()
+        self.assertFalse(out["ok"])
+        self.assertIn(res["id"], out["problems"]["missing_text"])
+
 
 if __name__ == "__main__":
     unittest.main()

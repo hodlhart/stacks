@@ -108,6 +108,7 @@ async def api_search(request):
         domain=p.get("domain") or None,
         since=p.get("since") or None,
         full=p.get("full") in ("1", "true", "yes"),
+        tag=p.get("tag") or None,
     )
     return JSONResponse({"query": q, "hits": hits})
 
@@ -121,7 +122,9 @@ async def api_docs(request):
         limit = min(int(p.get("limit", 100)), 500)
     except ValueError:
         limit = 100
-    return JSONResponse({"documents": libcore.list_docs(domain=p.get("domain") or None, limit=limit)})
+    return JSONResponse({"documents": libcore.list_docs(domain=p.get("domain") or None,
+                                                        limit=limit,
+                                                        tag=p.get("tag") or None)})
 
 
 async def api_doc(request):
@@ -202,9 +205,13 @@ async def api_ingest(request):
         source_url=payload.get("source_url") or "",
         title=payload.get("title") or "",
         source_path=f"api:{who}",
+        replace=payload.get("replace") or None,
+        dry_run=bool(payload.get("dry_run")),
     )
     if not result:
         return _deny(422, "no extractable text: empty file, scanned PDF, or unsupported type")
+    if result.get("status") == "error":
+        return _deny(404, result["error"])
     _audit({
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "client": who,
@@ -215,8 +222,17 @@ async def api_ingest(request):
         "domain": payload.get("domain") or "inbox",
         "source_url": payload.get("source_url") or "",
         "bytes": len(data),
+        "replaced": result.get("replaced"),
     })
     return JSONResponse({"doc_id": f"doc:{result['id']}", **result})
+
+
+async def api_verify(request):
+    """Index and file consistency check, read scope."""
+    who, err = _require(request)
+    if err:
+        return err
+    return JSONResponse(libcore.verify())
 
 
 async def api_diff(request):
@@ -278,14 +294,16 @@ mcp = MCPServer(
 
 @mcp.tool()
 def search(query: str, domain: str | None = None, since: str | None = None,
-           limit: int = 8, full: bool = False) -> dict:
+           tag: str | None = None, limit: int = 8, full: bool = False) -> dict:
     """BM25 search across document chunks.
 
     Returns hits with chunk_id, doc_id, title, heading, pages, snippet and source_url.
     `since` is an ISO date (YYYY-MM-DD) filtering on when the document was added.
+    `tag` filters on a tag recorded at ingest time.
     """
     limit = max(1, min(int(limit or 8), 50))
-    hits = libcore.search(query, limit=limit, domain=domain, since=since, full=bool(full))
+    hits = libcore.search(query, limit=limit, domain=domain, since=since,
+                          full=bool(full), tag=tag)
     return {"query": query, "count": len(hits), "hits": hits}
 
 
@@ -336,6 +354,17 @@ def diff_document(doc_id: str, content: str, context: int = 3, max_lines: int = 
 
 
 @mcp.tool()
+def verify_library() -> dict:
+    """Check the search index and the stored files against each other.
+
+    Runs FTS5's integrity check, then compares every row with its text file and
+    original (presence and sha256) and lists files no row claims. Cheap enough to
+    call before trusting a citation that came from an old session.
+    """
+    return libcore.verify()
+
+
+@mcp.tool()
 def stats() -> dict:
     """Library size: documents, chunks, words, bytes, per-domain counts."""
     return libcore.stats()
@@ -350,11 +379,14 @@ def list_documents(domain: str | None = None, limit: int = 50) -> dict:
 
 @mcp.tool()
 def ingest_text(content: str, title: str, domain: str = "inbox",
-                source_url: str = "", tags: list[str] | None = None) -> dict:
+                source_url: str = "", tags: list[str] | None = None,
+                replace_doc: str | None = None) -> dict:
     """Store a text or markdown document. Idempotent: identical bytes return status=duplicate.
 
     Pass source_url whenever the text came from the web; it is what makes the citation
-    reproducible later.
+    reproducible later. Pass replace_doc with a document id to replace it in one step:
+    the new copy inherits its title, domain and source_url, and the old one is removed
+    only after the new one is stored. Use diff_document first to see what changed.
     """
     if not content or not content.strip():
         return {"error": "content is empty"}
@@ -367,9 +399,12 @@ def ingest_text(content: str, title: str, domain: str = "inbox",
         source_url=source_url or "",
         title=title or "",
         source_path=f"mcp:{CLIENT.get()}",
+        replace=replace_doc or None,
     )
     if not result:
         return {"error": "ingest failed"}
+    if result.get("status") == "error":
+        return result
     _audit({
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "client": CLIENT.get(),
@@ -460,6 +495,7 @@ app = Starlette(
         Route("/api/stats", api_stats),
         Route("/api/search", api_search),
         Route("/api/docs", api_docs),
+        Route("/api/verify", api_verify),
         Route("/api/doc/{doc_id:path}/diff", api_diff, methods=["POST"]),
         Route("/api/doc/{doc_id:path}", api_delete_doc, methods=["DELETE"]),
         Route("/api/doc/{doc_id:path}", api_doc),

@@ -1,16 +1,18 @@
 # Stacks
 
+<h1 align="center">
+  <img src="assets/logo.jpg" width="420" alt="Stacks">
+</h1>
+
 <p align="center">
-  <img src="assets/logo.jpg" width="420" alt="Stacks: an isometric stack of circuit boards above the word Stacks">
+  <a href="https://github.com/hodlhart/stacks/actions/workflows/ci.yml"><img src="https://github.com/hodlhart/stacks/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-blue.svg" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/MCP-streamable%20HTTP-6f42c1.svg" alt="MCP over streamable HTTP">
+  <a href="https://github.com/hodlhart/stacks/tags"><img src="https://img.shields.io/github/v/tag/hodlhart/stacks" alt="latest tag"></a>
 </p>
 
-[![ci](https://github.com/hodlhart/stacks/actions/workflows/ci.yml/badge.svg)](https://github.com/hodlhart/stacks/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
-[![MCP: streamable HTTP](https://img.shields.io/badge/MCP-streamable%20HTTP-6f42c1.svg)](#hermes-integration)
-[![tag](https://img.shields.io/github/v/tag/hodlhart/stacks)](https://github.com/hodlhart/stacks/tags)
-
-A small, self-hosted document library for people and the agents that work for them.
+<p align="center"><em>A small, self-hosted document library for people and the agents that work for them.</em></p>
 
 Drop in PDFs, Markdown, text and HTML. Stacks keeps the original untouched, extracts
 the text beside it, and indexes ~650-word chunks in one SQLite database. Three surfaces

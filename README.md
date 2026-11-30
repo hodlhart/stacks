@@ -2,7 +2,7 @@
   <img src="assets/logo.jpg" width="420" alt="Stacks">
 </h1>
 
-<p align="center"><em>A small, self-hosted document library for people and the agents that work for them.</em></p>
+<p align="center"><em>A small, self-hosted document library for you and the agents that work for you.</em></p>
 
 <p align="center">
   <a href="https://github.com/hodlhart/stacks/actions/workflows/ci.yml"><img src="https://github.com/hodlhart/stacks/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
@@ -14,33 +14,31 @@
 
 ## Why
 
-Files are easy to keep and hard to find. The usual answer is a hosted service that
-wants your documents, or a stack of Elasticsearch, Postgres and a queue to keep alive.
-Stacks is the other answer: a folder of originals, a text copy of each one, and one
-SQLite file with a full-text index.
+Files are easy to keep and hard to find. The usual answers are a hosted service that
+wants your documents, or Elasticsearch, Postgres and a queue to keep alive. Stacks is
+the third one: a folder of originals, a text copy of each, and a single SQLite file with
+a full-text index.
 
-It is built so that **you and several agents can share the same library**. A human runs
-`lib search` at a terminal; agents call the same query over MCP or HTTP. One index, one
-set of citations, many readers at once — SQLite in WAL mode, with writes serialised.
-Each agent gets its own token and scope, and every write is logged with the name of the
-client that made it.
+You and your agents can share it. A person runs `lib search`; an agent calls the same
+query over MCP or HTTP. One index, one set of citations, many readers at once — SQLite
+in WAL mode, writes serialised. Each agent gets its own token and scope, and every write
+carries the name of the client that made it.
 
 ## What you get
 
-- **Originals are never modified.** `originals/` holds the file exactly as it arrived,
+- **The original is never touched.** `originals/` keeps the file exactly as it arrived,
   `text/` holds the extraction, `meta/` holds provenance — title, domain, source URL,
   tags, fetch time.
-- **One core, three surfaces.** `libcore.py` does extraction, chunking, storage and
-  search. The CLI, the REST API and the MCP tools all import it, so behaviour cannot
-  drift between them.
-- **Built for agents, plural.** A token per client, read or write scope, an append-only
-  audit line naming the client behind every ingest and delete, and an MCP endpoint any
-  number of agents can query at the same time.
-- **Refresh without lying.** `lib diff` shows what changed in a source; `ingest --replace`
-  swaps the copy in one step and keeps the provenance.
-- **Nothing to operate.** Python, SQLite, one systemd unit. No search cluster, no queue,
-  no Postgres, no Docker required.
-- **Small enough to read.** Around 3,000 lines including the installer, tests and docs.
+- **One core, three surfaces.** `libcore.py` handles extraction, chunking, storage and
+  search. The CLI, the REST API and the MCP tools all import it, so they cannot drift
+  apart.
+- **Agents are first-class.** A token per client, read or write scope, an audit line for
+  every write, and an MCP endpoint any number of agents can query at once.
+- **Sources change; the record says so.** `lib diff` shows what changed in a document you
+  already stored; `ingest --replace` swaps in the new copy without losing its provenance.
+- **Nothing else to operate.** Python, SQLite, one systemd unit. No search cluster, no
+  queue, no Postgres, no Docker required.
+- **Small enough to audit.** About 3,000 lines, installer, tests and docs included.
 
 ## How it works
 
@@ -59,10 +57,9 @@ client that made it.
           local filesystem     bearer tokens      tools for agents
 ```
 
-Ingest hashes the bytes and checks the hash before doing any work, so dropping the same
-file twice is a no-op rather than a duplicate. Extraction produces plain text; the text
-is split into ~650-word chunks on headings and paragraph boundaries; the chunks go into
-an FTS5 table with the document's metadata alongside.
+Ingest hashes the bytes first, so dropping the same file twice does nothing. Extraction
+produces plain text, which is split into ~650-word chunks on headings and paragraph
+breaks; the chunks land in an FTS5 table next to the document's metadata.
 
 ## Quick start
 
@@ -72,7 +69,7 @@ cd stacks
 sudo ./install.sh
 ```
 
-The installer prints the URL and a first token. Then:
+The installer prints the URL and a token. Then:
 
 ```bash
 lib ingest ~/papers/*.pdf --domain research --tags papers
@@ -111,7 +108,7 @@ are left alone.
 
 ## Three surfaces, one index
 
-Every row below is the same operation on the same data.
+Every row below is one operation, reachable three ways.
 
 | Task | CLI | HTTP | MCP tool |
 |---|---|---|---|
@@ -147,13 +144,13 @@ lib verify               # index and files agree?
 lib stats
 ```
 
-Every command takes `--json` when the caller is a program rather than a person.
+Every command takes `--json`, because half the callers are programs.
 
 ## Keeping a source current
 
 `diff` re-extracts the stored original and compares it with a newer copy of the same
-source. It writes nothing, so it is safe to run against a page you have not decided to
-take yet.
+source. It writes nothing, so it is safe to point at a page you have not decided to take
+yet.
 
 ```bash
 lib diff doc:0099a5f9beff --file new.html              # unified diff + summary
@@ -165,8 +162,8 @@ reformatting noise; `--max-lines` caps how much diff comes back, while the summa
 describes the whole change.
 
 Replacing is one step. The new copy inherits the old document's title, domain, source URL
-and tags; the old row and files are removed only after the new one is stored; the sidecar
-records what it replaced.
+and tags; the old row and files go only after the new one is stored; the sidecar records
+what it replaced.
 
 ```bash
 lib diff doc:0099a5f9beff --file new.html --exit-code || \
@@ -182,21 +179,20 @@ record where they came from.
 
 ## Security posture
 
-- **LAN-first.** The service binds `0.0.0.0` with no TLS and no rate limiting, by design
-  for a trusted network. Put it behind a reverse proxy before exposing it further.
-- **Tokens, not accounts.** Each client gets its own bearer token with `read` or `write`
-  scope. Tokens live in one file, mode 600, and the server re-reads it per request, so
-  rotation does not restart anything.
-- **Auditable writes.** Every ingest and delete appends a JSON line with client, time,
-  document id and source URL. Deletes are permanent; there is no trash can.
+- **LAN-first.** Binds `0.0.0.0` with no TLS and no rate limiting — deliberately, for a
+  trusted network. Put a reverse proxy in front before it leaves one.
+- **Tokens, not accounts.** A bearer token per client with `read` or `write` scope. They
+  live in one file, mode 600, re-read on every request, so rotation needs no restart.
+- **Writes leave a trail.** Every ingest and delete appends a JSON line — client, time,
+  document id, source URL. Deletes are permanent; there is no trash can.
 
 The full threat model is in [SECURITY.md](SECURITY.md).
 
 ## What it is not
 
-Stacks is a filing cabinet with a search index. It does not download anything, crawl the
-web, bypass paywalls or DRM, or talk to indexers, trackers or streaming services. There is
-no `ingest_url` endpoint — content arrives because you or an agent handed it over.
+Stacks is a filing cabinet with a search index. It does not download, crawl, bypass
+paywalls or DRM, or talk to indexers, trackers or streaming services. There is no
+`ingest_url` endpoint: content arrives because you or an agent handed it over.
 
 What you store is your responsibility, the same as any folder on your disk. The
 `source_url` field exists so you can record where a document came from, not to fetch it.
@@ -214,14 +210,14 @@ What you store is your responsibility, the same as any folder on your disk. The
 
 ## Legal
 
-Stacks is MIT-licensed software. It ships no content and no index — everything in a
-library was put there by whoever runs it. Indexing a document does not grant rights to
-it: you need to be allowed to hold the copy you hand to Stacks, and to keep the extracted
-text. The intended use is private search of material you lawfully have; redistributing
-extracted text or an index is not something this project does or helps you do.
+Stacks is MIT-licensed software. It ships no content and no index; everything in a
+library was put there by whoever runs it. Indexing does not grant rights — you need to be
+allowed to hold the copy you give Stacks, and to keep the text it extracts. The intended
+use is private search of material you lawfully have; redistributing the text or the index
+is not something this project does or helps you do.
 
-The name is used for this project only, and it is not affiliated with any other product
-or project of the same name.
+The name belongs to this project alone. It is not affiliated with any other product of the
+same name.
 
 ## License
 

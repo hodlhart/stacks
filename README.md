@@ -1,6 +1,8 @@
 # Stacks
 
-![Stacks](assets/banner.svg)
+<p align="center">
+  <img src="assets/logo.jpg" width="420" alt="Stacks: an isometric stack of circuit boards above the word Stacks">
+</p>
 
 [![ci](https://github.com/hodlhart/stacks/actions/workflows/ci.yml/badge.svg)](https://github.com/hodlhart/stacks/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)

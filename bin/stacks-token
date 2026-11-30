@@ -31,9 +31,18 @@ def load():
 
 def save(data):
     TOKENS.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the file readable by the service user: running this as root must not
+    # silently change ownership and lock the server out of its own token file.
+    try:
+        st = TOKENS.stat()
+        owner = (st.st_uid, st.st_gid)
+    except FileNotFoundError:
+        owner = None
     tmp = TOKENS.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     os.chmod(tmp, 0o600)
+    if owner and os.geteuid() == 0:
+        os.chown(tmp, *owner)
     tmp.replace(TOKENS)
 
 

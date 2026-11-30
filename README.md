@@ -12,7 +12,7 @@
   <a href="https://github.com/hodlhart/stacks/tags"><img src="https://img.shields.io/github/v/tag/hodlhart/stacks" alt="latest tag"></a>
 </p>
 
-![A session: stats, search and verify](assets/demo.svg)
+![A session: stats, search and verify](assets/session.svg)
 
 ## Why
 

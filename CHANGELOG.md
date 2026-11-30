@@ -28,7 +28,7 @@ All notable changes to Stacks. Dates are ISO 8601.
 
 - Dockerfile and compose file, tested end to end: health, first token, ingest, verify.
 - README split into `docs/` (MCP, API, configuration, operations, Docker).
-- A recorded terminal session in the README.
+- README written as a product page: positioning, how it works, quick start, surfaces.
 
 ## 0.1.0 — 2026-11-30
 

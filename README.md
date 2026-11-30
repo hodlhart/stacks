@@ -2,6 +2,8 @@
   <img src="assets/logo.jpg" width="420" alt="Stacks">
 </h1>
 
+<p align="center"><em>A small, self-hosted document library for people and the agents that work for them.</em></p>
+
 <p align="center">
   <a href="https://github.com/hodlhart/stacks/actions/workflows/ci.yml"><img src="https://github.com/hodlhart/stacks/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT license"></a>
@@ -10,24 +12,34 @@
   <a href="https://github.com/hodlhart/stacks/tags"><img src="https://img.shields.io/github/v/tag/hodlhart/stacks" alt="latest tag"></a>
 </p>
 
-<p align="center"><em>A small, self-hosted document library for people and the agents that work for them.</em></p>
+![A session: stats, search and verify](assets/demo.svg)
 
-Drop in PDFs, Markdown, text and HTML. Stacks keeps the original untouched, extracts
-the text beside it, and indexes ~650-word chunks in one SQLite database. Three surfaces
-read the same index: a CLI, an HTTP API, and an MCP server — so a human at a terminal
-and an agent in a chat see exactly the same library.
+## Why
 
-- **Originals are never modified.** `originals/` holds the file as it arrived; `text/`
-  holds the extraction; `meta/` holds provenance (source URL, title, domain, tags).
+Files are easy to keep and hard to find. The usual answer is a hosted service that
+wants your documents, or a stack of Elasticsearch, Postgres and a queue to keep alive.
+Stacks is the other answer: a folder of originals, a text copy of each one, and one
+SQLite file with a full-text index.
+
+It is built so that **you and an agent can share the same library**. A human runs
+`lib search` at a terminal; an agent calls the same query over MCP; both read the same
+index and the same citations.
+
+## What you get
+
+- **Originals are never modified.** `originals/` holds the file exactly as it arrived,
+  `text/` holds the extraction, `meta/` holds provenance — title, domain, source URL,
+  tags, fetch time.
 - **One core, three surfaces.** `libcore.py` does extraction, chunking, storage and
   search. The CLI, the REST API and the MCP tools all import it, so behaviour cannot
   drift between them.
-- **Built for agents.** Bearer tokens per client, read or write scope, an append-only
-  audit line for every ingest and delete, and an MCP endpoint that any agent can use.
-- **No services to run.** Python, SQLite, one systemd unit. No Elasticsearch, no
-  Postgres, no Docker required.
-
-![A session: stats, search and verify](assets/demo.svg)
+- **Built for agents.** A token per client, read or write scope, an append-only audit
+  line for every ingest and delete, and an MCP endpoint any agent can speak.
+- **Refresh without lying.** `lib diff` shows what changed in a source; `ingest --replace`
+  swaps the copy in one step and keeps the provenance.
+- **Nothing to operate.** Python, SQLite, one systemd unit. No search cluster, no queue,
+  no Postgres, no Docker required.
+- **Small enough to read.** Around 3,000 lines including the installer, tests and docs.
 
 ## How it works
 
@@ -43,22 +55,18 @@ and an agent in a chat see exactly the same library.
                  ┌──────────────────┼──────────────────┐
                  │                  │                  │
                lib                /api/*              /mcp
-          local filesystem     bearer tokens      MCP tools for agents
+          local filesystem     bearer tokens      tools for agents
 ```
 
-## What it is not
-
-Stacks is a filing cabinet with a search index. It does not download anything, crawl the
-web, bypass paywalls or DRM, or talk to indexers, trackers or streaming services. There
-is no `ingest_url` endpoint — content arrives because you or an agent handed it over.
-
-What you store is your responsibility, the same as any folder on your disk. The
-`source_url` field exists so you can record where a document came from, not to fetch it.
+Ingest hashes the bytes and checks the hash before doing any work, so dropping the same
+file twice is a no-op rather than a duplicate. Extraction produces plain text; the text
+is split into ~650-word chunks on headings and paragraph boundaries; the chunks go into
+an FTS5 table with the document's metadata alongside.
 
 ## Quick start
 
 ```bash
-git clone https://github.com/<your-org>/stacks.git
+git clone https://github.com/hodlhart/stacks.git
 cd stacks
 sudo ./install.sh
 ```
@@ -66,9 +74,9 @@ sudo ./install.sh
 The installer prints the URL and a first token. Then:
 
 ```bash
-lib stats
 lib ingest ~/papers/*.pdf --domain research --tags papers
 lib search "attention is all you need"
+lib stats
 ```
 
 Uninstall with `sudo ./install.sh --uninstall` (documents are kept) or add `--purge` to
@@ -97,8 +105,30 @@ installer handles the rest. Tested on Debian 13 and Ubuntu 26.04.
 5. Installs `stacks.service`, starts it, and waits for `/healthz` to answer.
 6. Puts `lib`, `lib-remote` and `stacks-token` in `/usr/local/bin`.
 
-Re-running the installer upgrades the code in place: documents, tokens and
-configuration are left alone.
+Re-running the installer upgrades the code in place: documents, tokens and configuration
+are left alone.
+
+## Three surfaces, one index
+
+Every row below is the same operation on the same data.
+
+| Task | CLI | HTTP | MCP tool |
+|---|---|---|---|
+| Search | `lib search "retention"` | `GET /api/search?q=retention` | `search` |
+| List | `lib ls --domain work` | `GET /api/docs` | `list_documents` |
+| Read | `lib read doc:0099a5f9beff` | `GET /api/doc/{id}?text=1` | `get_document` |
+| Store text | `lib ingest note.md` | `POST /api/ingest` | `ingest_text` |
+| Compare | `lib diff doc:{id} --file new` | `POST /api/doc/{id}/diff` | `diff_document` |
+| Check | `lib verify` | `GET /api/verify` | `verify_library` |
+| Delete | `lib rm doc:{id}` | `DELETE /api/doc/{id}` | — deliberately absent |
+
+Domains are free-form buckets (`research`, `work`, `personal`); they are how you keep one
+library instead of five. `--source-url` is what makes a citation reproducible later, so
+pass it whenever the text came from the web.
+
+Supported inputs: `.pdf`, `.md`, `.markdown`, `.txt`, `.html`, `.htm`, `.docx`. An ingest
+that yields no text (empty file, scanned PDF with no text layer) is rejected rather than
+stored: an empty document looks citable while holding nothing.
 
 ## Commands
 
@@ -116,46 +146,59 @@ lib verify               # index and files agree?
 lib stats
 ```
 
-Domains are free-form buckets (`research`, `work`, `personal`); they are how you keep
-one library instead of five. `--source-url` is what makes a citation reproducible
-later — pass it whenever the text came from the web.
+Every command takes `--json` when the caller is a program rather than a person.
 
-Supported inputs: `.pdf`, `.md`, `.markdown`, `.txt`, `.html`, `.htm`, `.docx`.
-An ingest that yields no text (empty file, scanned PDF with no text layer) is rejected
-rather than stored: an empty document looks citable while holding nothing.
+## Keeping a source current
 
-### Keeping sources current
-
-`diff` compares a stored document against a newer copy of the same source and writes
-nothing. The stored original is re-extracted before comparing, so chunk overlap can never
-show up as a change.
+`diff` re-extracts the stored original and compares it with a newer copy of the same
+source. It writes nothing, so it is safe to run against a page you have not decided to
+take yet.
 
 ```bash
-lib diff doc:0099a5f9beff --file ~/Downloads/quality-profiles.html
-lib diff doc:0099a5f9beff --text "$(curl -s https://example.com/page)"
-lib diff doc:0099a5f9beff --file new.html --exit-code   # exit 1 when anything changed
+lib diff doc:0099a5f9beff --file new.html              # unified diff + summary
+lib diff doc:0099a5f9beff --file new.html --exit-code  # exit 1 when anything changed
 ```
 
-It prints a unified diff plus a one-line summary: `+12 -3 lines, 2 hunks, 1841 -> 1869 words`.
-`--ignore-whitespace` suppresses reformatting noise, and `--max-lines` caps how much diff
-comes back (the summary still reflects the whole change).
+It prints `+12 -3 lines, 2 hunks, 1841 -> 1869 words`. `--ignore-whitespace` suppresses
+reformatting noise; `--max-lines` caps how much diff comes back, while the summary still
+describes the whole change.
 
-Refreshing is one step with `--replace`. The new copy inherits the old document's title,
-domain, source URL and tags; the old row and files are removed only after the new one is
-safely stored; the sidecar records what it replaced.
+Replacing is one step. The new copy inherits the old document's title, domain, source URL
+and tags; the old row and files are removed only after the new one is stored; the sidecar
+records what it replaced.
 
 ```bash
 lib diff doc:0099a5f9beff --file new.html --exit-code || \
   lib ingest new.html --replace doc:0099a5f9beff
 ```
 
-`ingest --dry-run` reports chunks and words without writing anything. `lib verify` checks
-the index against the files on disk — FTS integrity, missing originals or text, sha256
+`ingest --dry-run` reports chunks and words without writing. `lib verify` checks the
+index against the files on disk — FTS integrity, missing originals or text, sha256
 mismatches, and files no row claims — and exits non-zero when something is wrong.
 
-The same checks are available to agents as `POST /api/doc/<id>/diff`, `GET /api/verify`,
-and the `diff_document` and `verify_library` MCP tools. Stacks still never fetches a URL
-itself: the caller brings the bytes.
+Stacks never fetches a URL itself. The caller brings the bytes; `diff` and `ingest` only
+record where they came from.
+
+## Security posture
+
+- **LAN-first.** The service binds `0.0.0.0` with no TLS and no rate limiting, by design
+  for a trusted network. Put it behind a reverse proxy before exposing it further.
+- **Tokens, not accounts.** Each client gets its own bearer token with `read` or `write`
+  scope. Tokens live in one file, mode 600, and the server re-reads it per request, so
+  rotation does not restart anything.
+- **Auditable writes.** Every ingest and delete appends a JSON line with client, time,
+  document id and source URL. Deletes are permanent; there is no trash can.
+
+The full threat model is in [SECURITY.md](SECURITY.md).
+
+## What it is not
+
+Stacks is a filing cabinet with a search index. It does not download anything, crawl the
+web, bypass paywalls or DRM, or talk to indexers, trackers or streaming services. There is
+no `ingest_url` endpoint — content arrives because you or an agent handed it over.
+
+What you store is your responsibility, the same as any folder on your disk. The
+`source_url` field exists so you can record where a document came from, not to fetch it.
 
 ## Documentation
 
@@ -166,6 +209,7 @@ itself: the caller brings the bytes.
 | [Configuration](docs/configuration.md) | Environment variables, allowed hosts |
 | [Operations](docs/operations.md) | Security posture, backup and restore, on-disk layout |
 | [Docker](docs/docker.md) | Image, compose file, first token |
+| [Changelog](CHANGELOG.md) | What changed, and when |
 
 ## License
 

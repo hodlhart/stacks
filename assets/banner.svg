@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-label="Stacks: a document library for people and the agents that work for them">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0e1116"/>
+      <stop offset="1" stop-color="#161b24"/>
+    </linearGradient>
+    <linearGradient id="rule" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5b8def"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="340" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1200" height="4" fill="url(#rule)"/>
+
+  <text x="80" y="132" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+        font-size="72" font-weight="700" fill="#f3f6fb" letter-spacing="-1">Stacks</text>
+  <text x="82" y="180" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+        font-size="23" fill="#9aa6b8">A document library for people and the agents that work for them.</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16">
+    <rect x="82" y="228" width="118" height="44" rx="8" fill="#1b2230" stroke="#2c3648"/>
+    <text x="141" y="255" fill="#cfd8e6" text-anchor="middle">lib</text>
+
+    <rect x="220" y="228" width="118" height="44" rx="8" fill="#1b2230" stroke="#2c3648"/>
+    <text x="279" y="255" fill="#cfd8e6" text-anchor="middle">/api</text>
+
+    <rect x="358" y="228" width="118" height="44" rx="8" fill="#1b2230" stroke="#2c3648"/>
+    <text x="417" y="255" fill="#cfd8e6" text-anchor="middle">/mcp</text>
+  </g>
+
+  <path d="M200 250 H 700" stroke="#2c3648" stroke-width="2"/>
+  <path d="M338 250 H 700" stroke="#2c3648" stroke-width="2"/>
+  <path d="M476 250 H 700" stroke="#2c3648" stroke-width="2"/>
+
+  <rect x="700" y="196" width="220" height="108" rx="10" fill="#121826" stroke="#2c3648"/>
+  <text x="810" y="232" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="17" fill="#cfd8e6" text-anchor="middle">library.db</text>
+  <text x="810" y="258" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#7f8ca0" text-anchor="middle">SQLite FTS5 · WAL</text>
+  <text x="810" y="282" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#7f8ca0" text-anchor="middle">originals · text · meta</text>
+
+  <text x="80" y="318" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#5f6b7d">MIT · Python · one systemd unit</text>
+</svg>

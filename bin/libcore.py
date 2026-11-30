@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""libcore - storage and search core for the Stacks document library.
+
+Everything the CLI does lives here so that other surfaces (HTTP, MCP) can
+import the same code instead of re-implementing it. Set the root with
+LIBRARY_ROOT or by calling set_root().
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import textwrap
+import zipfile
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+
+CHUNK_WORDS = 650
+OVERLAP_WORDS = 80
+
+_root = Path(os.environ.get("LIBRARY_ROOT", Path.home() / "library"))
+
+
+def set_root(path):
+    global _root
+    _root = Path(path).expanduser()
+
+
+def root():
+    return _root
+
+
+def orig_dir():
+    return _root / "originals"
+
+
+def text_dir():
+    return _root / "text"
+
+
+def meta_dir():
+    return _root / "meta"
+
+
+def db_path():
+    return _root / "index" / "library.db"
+
+
+# ---------------------------------------------------------------- extraction
+def extract_pdf(path):
+    import pymupdf
+    doc = pymupdf.open(path)
+    blocks = []
+    for i, page in enumerate(doc, 1):
+        txt = page.get_text("text").strip()
+        if txt:
+            blocks.append({"text": txt, "page": i})
+    doc.close()
+    return blocks
+
+
+def extract_text(_path):
+    return [{"text": Path(_path).read_text(errors="ignore"), "page": None}]
+
+
+class _HTMLText(HTMLParser):
+    SKIP = {"script", "style", "head", "noscript"}
+
+    def __init__(self):
+        super().__init__()
+        self.out, self._skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self._skip += 1
+        elif tag in ("p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr"):
+            self.out.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self._skip:
+            self._skip -= 1
+        elif tag in ("td", "th"):
+            # keep table cells apart; table-heavy docs are mostly tables
+            self.out.append(" | ")
+        elif tag == "tr":
+            self.out.append("\n")
+
+    def handle_data(self, data):
+        if not self._skip:
+            self.out.append(data)
+
+
+def extract_html(path):
+    p = _HTMLText()
+    p.feed(Path(path).read_text(errors="ignore"))
+    return [{"text": re.sub(r"\n{3,}", "\n\n", "".join(p.out)).strip(), "page": None}]
+
+
+def extract_docx(path):
+    from xml.etree import ElementTree as ET
+    with zipfile.ZipFile(path) as z:
+        xml = z.read("word/document.xml").decode("utf-8", "ignore")
+    xml = re.sub(r"</w:p>", "\n\n", xml)
+    text = "".join(ET.fromstring(xml).itertext())
+    return [{"text": re.sub(r"\n{3,}", "\n\n", text).strip(), "page": None}]
+
+
+EXTRACTORS = {
+    ".pdf": extract_pdf, ".txt": extract_text, ".md": extract_text,
+    ".markdown": extract_text, ".html": extract_html, ".htm": extract_html,
+    ".docx": extract_docx,
+}
+
+
+# ---------------------------------------------------------------- chunking
+def split_blocks(text):
+    """Split into (heading, paragraph) blocks, tracking markdown headings."""
+    heading = ""
+    out = []
+    for raw in re.split(r"\n\s*\n", text):
+        block = raw.strip()
+        if not block:
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", block)
+        if m and "\n" not in block:
+            heading = m.group(2).strip()
+            out.append({"heading": heading, "text": heading, "kind": "heading"})
+            continue
+        out.append({"heading": heading, "text": block, "kind": "para"})
+    return out
+
+
+def chunk_blocks(blocks):
+    """Accumulate blocks into ~CHUNK_WORDS chunks with a little overlap."""
+    chunks, cur, cur_words, cur_page = [], [], 0, None
+
+    def flush():
+        nonlocal cur, cur_words, cur_page
+        if not cur:
+            return
+        text = "\n\n".join(b["text"] for b in cur).strip()
+        if text:
+            chunks.append({
+                "heading": cur[0]["heading"],
+                "text": text,
+                "page_from": cur_page,
+                "page_to": cur[-1].get("page") or cur_page,
+            })
+        tail = text.split()[-OVERLAP_WORDS:]
+        cur = [{"text": " ".join(tail), "heading": cur[-1]["heading"],
+                "page": cur[-1].get("page")}] if tail else []
+        cur_words = len(tail)
+        cur_page = cur[-1].get("page") if cur else None
+
+    for b in blocks:
+        words = len(b["text"].split())
+        if cur_page is None:
+            cur_page = b.get("page")
+        if cur_words + words > CHUNK_WORDS and cur:
+            flush()
+        cur.append(b)
+        cur_words += words
+        if cur_words >= CHUNK_WORDS:
+            flush()
+    if cur:
+        text = "\n\n".join(b["text"] for b in cur).strip()
+        if text:
+            chunks.append({"heading": cur[0]["heading"], "text": text,
+                           "page_from": cur_page, "page_to": cur[-1].get("page") or cur_page})
+    return chunks
+
+
+# ---------------------------------------------------------------- storage
+def connect():
+    db_path().parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(db_path(), timeout=10)
+    db.execute("pragma busy_timeout=5000")
+    db.execute("pragma journal_mode=wal")
+    db.executescript("""
+    create table if not exists docs(
+      id text primary key, path text, title text, domain text, kind text,
+      source_url text, fetched_at text, added_at text, pages int, words int,
+      size int, sha256 text, tags text);
+    create table if not exists chunks(
+      id integer primary key autoincrement, doc_id text, ord int,
+      heading text, text text, page_from int, page_to int);
+    create virtual table if not exists chunks_fts using fts5(
+      heading, text, content='chunks', content_rowid='id',
+      tokenize="unicode61 remove_diacritics 2");
+    create index if not exists idx_chunks_doc on chunks(doc_id, ord);
+    """)
+    return db
+
+
+def slug(s):
+    s = re.sub(r"[^A-Za-z0-9]+", "-", s).strip("-").lower()
+    return s[:60] or "doc"
+
+
+def _previous_meta(doc_id, sha):
+    """Return the stored sidecar when it belongs to this exact content."""
+    p = meta_dir() / f"{doc_id}.json"
+    if not p.exists():
+        return None
+    try:
+        prev = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+    return prev if prev.get("sha256") == sha else None
+
+
+def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="",
+                 source_path=""):
+    """Store one document from memory. Returns the same dict shape as ingest()."""
+    ext = Path(filename).suffix.lower()
+    if ext not in EXTRACTORS:
+        return None
+    if not data:
+        return None
+    sha = hashlib.sha256(data).hexdigest()
+    doc_id = sha[:12]
+    db = connect()
+    row = db.execute("select title from docs where id=?", (doc_id,)).fetchone()
+    if row:
+        db.close()
+        return {"id": doc_id, "title": row[0], "path": source_path or filename,
+                "status": "duplicate"}
+
+    prev = _previous_meta(doc_id, sha)
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+            tmp.write(data)
+            tmp_name = tmp.name
+        blocks = EXTRACTORS[ext](tmp_name)
+    except Exception as exc:
+        print(f"extract failed: {filename}: {exc}", file=sys.stderr)
+        db.close()
+        return None
+    finally:
+        if tmp_name and os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+    blocks = [b for b in blocks if b["text"].strip()]
+    flat = []
+    for b in blocks:
+        for sb in split_blocks(b["text"]):
+            sb["page"] = b.get("page")
+            flat.append(sb)
+    chunks = chunk_blocks(flat)
+    if not chunks:
+        # A failed fetch or a scanned PDF with no text layer must not become an
+        # empty document in the index: it would look citable while holding nothing.
+        db.close()
+        return None
+    words = sum(len(c["text"].split()) for c in chunks)
+    pages = max([b.get("page") or 0 for b in blocks] or [0]) or None
+
+    # Provenance: prefer explicit arguments, fall back to a previous sidecar so a
+    # rebuild from stored originals keeps titles, domains and citation URLs.
+    if prev:
+        title = title or prev.get("title", "")
+        if domain == "inbox":
+            domain = prev.get("domain", domain)
+        source_url = source_url or prev.get("source_url", "")
+        tags = list(tags) or list(prev.get("tags", []))
+    title = title or Path(filename).stem.replace("_", " ").strip()
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    fetched_at = (prev or {}).get("fetched_at") or now
+    added_at = (prev or {}).get("added_at") or now
+
+    for d in (orig_dir() / domain, text_dir(), meta_dir()):
+        d.mkdir(parents=True, exist_ok=True)
+
+    kept = prev.get("original") if prev else None
+    if kept and (_root / kept).exists():
+        dest = _root / kept
+    else:
+        dest = orig_dir() / domain / f"{doc_id}__{slug(title)}{ext}"
+        if source_path and Path(source_path).is_file():
+            shutil.copy2(source_path, dest)
+        else:
+            dest.write_bytes(data)
+
+    md = text_dir() / f"{doc_id}.md"
+    md.write_text("\n\n".join(f"## {c['heading']}\n\n{c['text']}" if c["heading"] else c["text"]
+                              for c in chunks))
+    (meta_dir() / f"{doc_id}.json").write_text(json.dumps({
+        "id": doc_id, "title": title, "domain": domain, "kind": ext.lstrip("."),
+        "source_url": source_url, "fetched_at": fetched_at, "added_at": added_at,
+        "sha256": sha, "size": len(data), "words": words, "pages": pages,
+        "tags": list(tags), "original": str(dest.relative_to(_root)),
+        "source_path": source_path or (prev or {}).get("source_path", ""),
+    }, indent=1))
+
+    db.execute("insert into docs values(?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        doc_id, str(dest.relative_to(_root)), title, domain, ext.lstrip("."),
+        source_url, fetched_at, added_at, pages, words, len(data), sha,
+        ",".join(tags)))
+    for i, c in enumerate(chunks):
+        db.execute("insert into chunks(doc_id,ord,heading,text,page_from,page_to)"
+                   " values(?,?,?,?,?,?)",
+                   (doc_id, i, c["heading"], c["text"], c["page_from"], c["page_to"]))
+    db.execute("insert into chunks_fts(rowid,heading,text) select id,heading,text"
+               " from chunks where doc_id=?", (doc_id,))
+    db.commit()
+    db.close()
+    return {"id": doc_id, "title": title, "chunks": len(chunks), "words": words,
+            "status": "ok"}
+
+
+def ingest(path, domain="inbox", tags=(), source_url="", title=""):
+    src = Path(path).expanduser()
+    if not src.is_file():
+        return None
+    ext = src.suffix.lower()
+    if ext not in EXTRACTORS:
+        print(f"skip (unsupported): {src}", file=sys.stderr)
+        return None
+    return ingest_bytes(src.read_bytes(), src.name, domain, tags, source_url, title,
+                        source_path=str(src))
+
+
+# ---------------------------------------------------------------- search
+def search(query, limit=8, domain=None, since=None, full=False):
+    db = connect()
+    sql = """select c.id, c.doc_id, c.ord, c.heading, c.page_from, c.page_to,
+                    d.title, d.domain, d.path, d.source_url, d.fetched_at,
+                    snippet(chunks_fts, 1, '[', ']', '...', 14) as snip,
+                    bm25(chunks_fts, 2.0, 1.0) as score
+             from chunks_fts
+             join chunks c on c.id = chunks_fts.rowid
+             join docs d on d.id = c.doc_id
+             where chunks_fts match ?"""
+    params = [query]
+    if domain:
+        sql += " and d.domain = ?"
+        params.append(domain)
+    if since:
+        sql += " and d.added_at >= ?"
+        params.append(since)
+    sql += " order by score limit ?"
+    params.append(limit)
+    try:
+        rows = db.execute(sql, params).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    if not rows:
+        safe = " ".join('"%s"' % t.replace('"', "") for t in query.split())
+        try:
+            rows = db.execute(sql, [safe] + params[1:]).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+    out = []
+    for r in rows:
+        out.append({
+            "chunk_id": f"chunk:{r[1]}:{r[2]:03d}",
+            "doc_id": f"doc:{r[1]}",
+            "title": r[6], "domain": r[7], "heading": r[3],
+            "pages": f"{r[4]}-{r[5]}" if r[4] and r[4] != r[5] else (r[4] or None),
+            "snippet": r[11] if full else textwrap.shorten(r[11] or "", 400, placeholder=" ..."),
+            "source_url": r[9] or None, "fetched_at": (r[10] or "")[:10],
+            "text_file": str(text_dir() / f"{r[1]}.md"),
+            "score": round(-r[12], 4),
+        })
+    db.close()
+    return out
+
+
+def stats():
+    db = connect()
+    docs = db.execute("select count(*), coalesce(sum(words),0), coalesce(sum(size),0)"
+                      " from docs").fetchone()
+    chunks = db.execute("select count(*) from chunks").fetchone()[0]
+    doms = db.execute("select domain, count(*) from docs group by domain order by 2 desc").fetchall()
+    db.close()
+    return {"documents": docs[0], "words": docs[1], "bytes": docs[2],
+            "chunks": chunks, "domains": dict(doms), "root": str(_root)}
+
+
+def open_doc(ref):
+    doc_id = ref.split(":")[1] if ref.startswith("doc:") else ref
+    db = connect()
+    row = db.execute("select id,title,domain,kind,source_url,fetched_at,pages,words,path"
+                     " from docs where id=?", (doc_id,)).fetchone()
+    db.close()
+    if not row:
+        return None
+    return {"doc_id": f"doc:{row[0]}", "title": row[1], "domain": row[2], "kind": row[3],
+            "source_url": row[4], "fetched_at": row[5], "pages": row[6], "words": row[7],
+            "original": str(_root / row[8]), "text_file": str(text_dir() / f"{row[0]}.md")}
+
+
+def read_chunk(ref, full=False):
+    # Accept doc:<id> (whole document), chunk:<doc>:<ord>, or a bare doc id.
+    ref = ref.strip()
+    if ref.startswith("doc:"):
+        parts = [ref.split(":", 1)[1]]
+    else:
+        parts = ref.replace("chunk:", "").split(":")
+    doc_id = parts[0]
+    db = connect()
+    if len(parts) > 1:
+        row = db.execute("select heading,text,page_from,page_to from chunks"
+                         " where doc_id=? and ord=?", (doc_id, int(parts[1]))).fetchone()
+        db.close()
+        if not row:
+            return None
+        text = row[1] if full else textwrap.shorten(row[1], 1500, placeholder=" ...")
+        return {"doc_id": f"doc:{doc_id}", "heading": row[0], "pages": row[2],
+                "text": text}
+    rows = db.execute("select ord,heading,text from chunks where doc_id=? order by ord",
+                      (doc_id,)).fetchall()
+    db.close()
+    if not rows:
+        return None
+    return {"doc_id": f"doc:{doc_id}",
+            "text": "\n\n".join(f"## {h}\n\n{t}" if h else t for _, h, t in rows)}
+
+
+def delete_doc(ref):
+    """Remove one document: index rows, sidecar, extracted text and original."""
+    doc_id = ref.split(":")[1] if ref.startswith("doc:") else ref
+    db = connect()
+    row = db.execute("select path from docs where id=?", (doc_id,)).fetchone()
+    if not row:
+        db.close()
+        return {"doc_id": f"doc:{doc_id}", "status": "missing"}
+    original = _root / row[0]
+    # external-content FTS5 needs an explicit delete command before the rows go
+    db.execute("insert into chunks_fts(chunks_fts, rowid, heading, text) "
+               "select 'delete', id, heading, text from chunks where doc_id=?", (doc_id,))
+    db.execute("delete from chunks where doc_id=?", (doc_id,))
+    db.execute("delete from docs where id=?", (doc_id,))
+    db.commit()
+    db.close()
+    removed, missing = [], []
+    for p in (original, text_dir() / f"{doc_id}.md", meta_dir() / f"{doc_id}.json"):
+        try:
+            p.unlink()
+            removed.append(str(p))
+        except FileNotFoundError:
+            missing.append(str(p))
+        except OSError as exc:
+            missing.append(f"{p}: {exc}")
+    return {"doc_id": f"doc:{doc_id}", "status": "deleted",
+            "removed": removed, "missing": missing}
+
+
+def list_docs(domain=None, limit=500, offset=0):
+    """Light listing for other surfaces (HTTP/MCP)."""
+    db = connect()
+    if domain:
+        rows = db.execute("select id,title,domain,kind,words,added_at from docs"
+                          " where domain=? order by added_at desc limit ? offset ?",
+                          (domain, limit, offset)).fetchall()
+    else:
+        rows = db.execute("select id,title,domain,kind,words,added_at from docs"
+                          " order by added_at desc limit ? offset ?",
+                          (limit, offset)).fetchall()
+    db.close()
+    return [{"doc_id": f"doc:{r[0]}", "title": r[1], "domain": r[2], "kind": r[3],
+             "words": r[4], "added_at": r[5]} for r in rows]

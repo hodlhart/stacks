@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""lib - CLI for the Stacks document library.
+
+Thin argument layer over libcore; the same core backs the HTTP and MCP
+surfaces. Originals stay untouched, text is extracted beside them, and one
+SQLite database holds the searchable index. Everything is relocatable: set
+LIBRARY_ROOT and it follows.
+"""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+# Optionally run under a specific interpreter (a venv that has pymupdf).
+_alt = os.environ.get("LIB_PYTHON")
+if _alt and os.path.exists(_alt) and os.path.realpath(sys.executable) != os.path.realpath(_alt):
+    os.execv(_alt, [_alt, os.path.abspath(__file__)] + sys.argv[1:])
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import libcore  # noqa: E402
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="lib", description="agent-friendly document library")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("ingest", help="add files or a directory")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--domain", default="inbox")
+    p.add_argument("--tags", default="")
+    p.add_argument("--source-url", default="")
+    p.add_argument("--title", default="")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("search", help="BM25 search over chunks")
+    p.add_argument("query")
+    p.add_argument("--limit", type=int, default=8)
+    p.add_argument("--domain")
+    p.add_argument("--since")
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("open", help="document metadata")
+    p.add_argument("ref")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("read", help="read a document or one chunk")
+    p.add_argument("ref")
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("rm", help="delete a document, its text and its original")
+    p.add_argument("ref")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("stats", help="library size")
+    p.add_argument("--json", action="store_true")
+
+    a = ap.parse_args()
+    if a.cmd == "ingest":
+        targets = []
+        for raw in a.paths:
+            pth = Path(raw).expanduser()
+            if pth.is_dir():
+                targets += sorted(x for x in pth.rglob("*") if x.is_file())
+            else:
+                targets.append(pth)
+        results = [libcore.ingest(t, a.domain, [x for x in a.tags.split(",") if x],
+                                  a.source_url, a.title) for t in targets]
+        results = [r for r in results if r]
+        if a.json:
+            print(json.dumps(results, indent=1))
+        else:
+            for r in results:
+                if r["status"] == "duplicate":
+                    print(f"= {r['id']} already present")
+                else:
+                    print(f"+ {r['id']}  {r['chunks']:3d} chunks  {r['words']:6d} words  {r['title'][:60]}")
+            print(f"{len(results)} file(s) processed")
+        return
+    if a.cmd == "search":
+        res = libcore.search(a.query, a.limit, a.domain, a.since, a.full)
+        if a.json:
+            print(json.dumps({"query": a.query, "hits": res}, indent=1))
+        else:
+            if not res:
+                print("no matches")
+            for h in res:
+                loc = f"p.{h['pages']}" if h["pages"] else ""
+                print(f"\n[{h['chunk_id']}] {h['title']} {loc}  ({h['domain']})")
+                print(f"  {h['heading']}")
+                print("  " + (h["snippet"] or "").replace("\n", " "))
+        return
+    if a.cmd == "open":
+        res = libcore.open_doc(a.ref)
+        print(json.dumps(res, indent=1) if a.json or res is None else
+              "\n".join(f"{k:12s} {v}" for k, v in res.items()))
+        return
+    if a.cmd == "read":
+        res = libcore.read_chunk(a.ref, a.full)
+        if a.json or res is None:
+            print(json.dumps(res, indent=1))
+        else:
+            print(f"# {res['doc_id']}\n")
+            print(res["text"])
+        return
+    if a.cmd == "rm":
+        res = libcore.delete_doc(a.ref)
+        if a.json or res.get("status") != "deleted":
+            print(json.dumps(res, indent=1))
+        else:
+            print(f"- {res['doc_id']} deleted ({len(res['removed'])} file(s))")
+        return
+    if a.cmd == "stats":
+        res = libcore.stats()
+        print(json.dumps(res, indent=1) if a.json else
+              f"{res['documents']} docs, {res['chunks']} chunks, {res['words']:,} words, "
+              f"{res['bytes']/1e6:.1f} MB\nroot: {res['root']}\ndomains: {res['domains']}")
+
+
+if __name__ == "__main__":
+    main()

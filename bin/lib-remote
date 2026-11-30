@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""lib-remote - client for a Stacks server over HTTP.
+
+Same commands as the local CLI, but every call goes to STACKS_URL with the
+bearer token in STACKS_TOKEN_FILE (or STACKS_TOKEN). Needs only the standard
+library, so it runs anywhere Python 3 does.
+"""
+import argparse
+import base64
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+BASE = os.environ.get("STACKS_URL", "http://127.0.0.1:8765").rstrip("/")
+TOKEN_FILE = Path(os.environ.get("STACKS_TOKEN_FILE", Path.home() / ".stacks-token"))
+TEXT_EXT = {".md", ".markdown", ".txt", ".html", ".htm"}
+SUPPORTED = TEXT_EXT | {".pdf", ".docx"}
+
+
+def _token():
+    try:
+        return TOKEN_FILE.read_text().strip()
+    except OSError:
+        print(f"lib: no token at {TOKEN_FILE}", file=sys.stderr)
+        sys.exit(2)
+
+
+def api(method, path, payload=None, params=None):
+    url = BASE + path
+    if params:
+        url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(
+        url, data=data, method=method,
+        headers={"Authorization": f"Bearer {_token()}", "content-type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = resp.read()
+            return json.loads(body or b"{}")
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        try:
+            msg = json.loads(raw).get("error", raw.decode(errors="ignore"))
+        except ValueError:
+            msg = raw.decode(errors="ignore")[:300]
+        print(f"lib: {msg}", file=sys.stderr)
+        sys.exit(1)
+    except urllib.error.URLError as exc:
+        print(f"lib: cannot reach {BASE} ({exc.reason}); is stacks-lib.service up?", file=sys.stderr)
+        sys.exit(2)
+
+
+def short_id(ref):
+    return ref.split(":")[1] if ref.startswith("doc:") else ref
+
+
+def cmd_ingest(a):
+    items = []
+    for raw in a.paths:
+        if raw == "-":
+            items.append(("stdin.md", sys.stdin.buffer.read()))
+            continue
+        pth = Path(raw).expanduser()
+        files = sorted(p for p in pth.rglob("*") if p.is_file()) if pth.is_dir() else [pth]
+        for path in files:
+            if path.suffix.lower() not in SUPPORTED:
+                print(f"skip (unsupported): {path}", file=sys.stderr)
+                continue
+            items.append((path.name, path.read_bytes()))
+
+    tags = [t for t in a.tags.split(",") if t]
+    results = []
+    for name, data in items:
+        payload = {
+            "filename": name,
+            "domain": a.domain,
+            "tags": tags,
+            "source_url": a.source_url,
+            "title": a.title,
+        }
+        if Path(name).suffix.lower() in TEXT_EXT:
+            try:
+                payload["content"] = data.decode()
+            except UnicodeDecodeError:
+                payload["content_b64"] = base64.b64encode(data).decode()
+        else:
+            payload["content_b64"] = base64.b64encode(data).decode()
+        results.append(api("POST", "/api/ingest", payload))
+
+    if a.json:
+        print(json.dumps(results, indent=1))
+        return
+    for r in results:
+        if r.get("status") == "duplicate":
+            print(f"= {short_id(r['doc_id'])} already present")
+        else:
+            print(f"+ {short_id(r['doc_id'])}  {r.get('chunks', 0):3d} chunks  "
+                  f"{r.get('words', 0):6d} words  {r.get('title', '')[:60]}")
+    print(f"{len(results)} file(s) processed")
+
+
+def cmd_search(a):
+    data = api("GET", "/api/search", params={
+        "q": a.query, "limit": a.limit, "domain": a.domain,
+        "since": a.since, "full": "1" if a.full else "",
+    })
+    hits = data.get("hits", [])
+    if a.json:
+        print(json.dumps({"query": a.query, "hits": hits}, indent=1))
+        return
+    if not hits:
+        print("no matches")
+    for h in hits:
+        loc = f"p.{h['pages']}" if h["pages"] else ""
+        print(f"\n[{h['chunk_id']}] {h['title']} {loc}  ({h['domain']})")
+        print(f"  {h['heading']}")
+        print("  " + (h["snippet"] or "").replace("\n", " "))
+
+
+def cmd_open(a):
+    res = api("GET", f"/api/doc/{urllib.parse.quote(a.ref, safe='')}")
+    print(json.dumps(res, indent=1) if a.json else
+          "\n".join(f"{k:12s} {v}" for k, v in res.items()))
+
+
+def cmd_read(a):
+    if a.ref.startswith("chunk:"):
+        body = a.ref[len("chunk:"):]
+        doc_id, _, ord_ = body.partition(":")
+        if not ord_:
+            print("lib: chunk refs look like chunk:<doc>:<ord>", file=sys.stderr)
+            sys.exit(2)
+        res = api("GET", f"/api/chunk/{urllib.parse.quote(doc_id, safe='')}/{int(ord_)}")
+    else:
+        res = api("GET", f"/api/doc/{urllib.parse.quote(a.ref, safe='')}",
+                  params={"text": "1"})
+        if "text" not in res:
+            res = {"doc_id": res.get("doc_id", a.ref), "text": ""}
+    if a.json:
+        print(json.dumps(res, indent=1))
+    else:
+        print(f"# {res['doc_id']}\n")
+        print(res["text"])
+
+
+def cmd_stats(a):
+    res = api("GET", "/api/stats")
+    print(json.dumps(res, indent=1) if a.json else
+          f"{res['documents']} docs, {res['chunks']} chunks, {res['words']:,} words, "
+          f"{res['bytes']/1e6:.1f} MB\nroot: {res['root']}\ndomains: {res['domains']}")
+
+
+def cmd_rm(a):
+    res = api("DELETE", f"/api/doc/{urllib.parse.quote(a.ref, safe='')}")
+    if a.json or res.get("status") != "deleted":
+        print(json.dumps(res, indent=1))
+    else:
+        print(f"- {res['doc_id']} deleted ({len(res.get('removed', []))} file(s))")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="lib", description="agent-friendly document library")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("ingest", help="add files or a directory")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--domain", default="inbox")
+    p.add_argument("--tags", default="")
+    p.add_argument("--source-url", default="")
+    p.add_argument("--title", default="")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_ingest)
+
+    p = sub.add_parser("search", help="BM25 search over chunks")
+    p.add_argument("query")
+    p.add_argument("--limit", type=int, default=8)
+    p.add_argument("--domain")
+    p.add_argument("--since")
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_search)
+
+    p = sub.add_parser("open", help="document metadata")
+    p.add_argument("ref")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_open)
+
+    p = sub.add_parser("read", help="read a document or one chunk")
+    p.add_argument("ref")
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_read)
+
+    p = sub.add_parser("rm", help="delete a document, its text and its original")
+    p.add_argument("ref")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_rm)
+
+    p = sub.add_parser("stats", help="library size")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_stats)
+
+    a = ap.parse_args()
+    a.func(a)
+
+
+if __name__ == "__main__":
+    main()

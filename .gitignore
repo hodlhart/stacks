@@ -1,0 +1,25 @@
+# Data, secrets and runtime state — never commit
+originals/
+text/
+meta/
+index/
+*.db
+*.db-wal
+*.db-shm
+tokens.json
+*.token
+.env
+stacks.env
+ingest.jsonl*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/

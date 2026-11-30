@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""HTTP and MCP front end for the Stacks library.
+
+One process, one core: every route and every tool calls libcore, exactly like
+the CLI does. Auth is a bearer token per client, scoped read or write.
+"""
+import base64
+import hmac
+import json
+import os
+import socket
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone
+from pathlib import Path
+
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Mount, Route
+
+from mcp.server import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
+
+import libcore
+
+TOKENS_FILE = Path(os.environ.get("STACKS_TOKENS", "/etc/stacks/tokens.json"))
+AUDIT_LOG = Path(os.environ.get("STACKS_AUDIT", "/var/log/stacks/ingest.jsonl"))
+MAX_BODY = int(os.environ.get("STACKS_MAX_BODY", 25 * 1024 * 1024))
+
+CLIENT = ContextVar("client", default="unknown")
+
+
+def _tokens():
+    try:
+        return json.loads(TOKENS_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def client_for(request):
+    """Return (client_name, scopes) or None."""
+    header = request.headers.get("authorization", "")
+    if not header.lower().startswith("bearer "):
+        return None
+    presented = header[7:].strip().encode()
+    for name, rec in _tokens().items():
+        if hmac.compare_digest(presented, str(rec.get("token", "")).encode()):
+            return name, set(rec.get("scopes", ["read"]))
+    return None
+
+
+def _deny(status=401, msg="unauthorized"):
+    return JSONResponse({"error": msg}, status_code=status)
+
+
+def _require(request, scope="read"):
+    who = client_for(request)
+    if not who:
+        return None, _deny()
+    name, scopes = who
+    if scope == "write" and "write" not in scopes:
+        return None, _deny(403, "read-only token")
+    if scope == "read" and not ({"read", "write"} & scopes):
+        return None, _deny(403, "no read scope")
+    return name, None
+
+
+def _audit(entry):
+    try:
+        AUDIT_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with AUDIT_LOG.open("a") as fh:
+            fh.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------------ REST
+async def healthz(request):
+    try:
+        s = libcore.stats()
+        return JSONResponse({"status": "ok", "documents": s["documents"], "chunks": s["chunks"]})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"status": "error", "detail": str(exc)}, status_code=500)
+
+
+async def api_stats(request):
+    who, err = _require(request)
+    if err:
+        return err
+    return JSONResponse(libcore.stats())
+
+
+async def api_search(request):
+    who, err = _require(request)
+    if err:
+        return err
+    p = request.query_params
+    q = p.get("q") or p.get("query") or ""
+    if not q:
+        return _deny(400, "q is required")
+    try:
+        limit = min(int(p.get("limit", 8)), 50)
+    except ValueError:
+        limit = 8
+    hits = libcore.search(
+        q,
+        limit=limit,
+        domain=p.get("domain") or None,
+        since=p.get("since") or None,
+        full=p.get("full") in ("1", "true", "yes"),
+    )
+    return JSONResponse({"query": q, "hits": hits})
+
+
+async def api_docs(request):
+    who, err = _require(request)
+    if err:
+        return err
+    p = request.query_params
+    try:
+        limit = min(int(p.get("limit", 100)), 500)
+    except ValueError:
+        limit = 100
+    return JSONResponse({"documents": libcore.list_docs(domain=p.get("domain") or None, limit=limit)})
+
+
+async def api_doc(request):
+    who, err = _require(request)
+    if err:
+        return err
+    ref = request.path_params["doc_id"]
+    meta = libcore.open_doc(ref)
+    if not meta:
+        return _deny(404, "no such document")
+    if request.query_params.get("text") in ("1", "true", "yes"):
+        body = libcore.read_chunk(ref, full=True)
+        meta["text"] = body["text"] if body else ""
+    return JSONResponse(meta)
+
+
+async def api_chunk(request):
+    who, err = _require(request)
+    if err:
+        return err
+    doc_id = request.path_params["doc_id"]
+    try:
+        ord_ = int(request.path_params["ord"])
+    except ValueError:
+        return _deny(400, "ord must be an integer")
+    body = libcore.read_chunk(f"chunk:{doc_id}:{ord_}", full=True)
+    if not body:
+        return _deny(404, "no such chunk")
+    return JSONResponse(body)
+
+
+async def api_delete_doc(request):
+    who, err = _require(request, "write")
+    if err:
+        return err
+    res = libcore.delete_doc(request.path_params["doc_id"])
+    if res.get("status") == "missing":
+        return _deny(404, "no such document")
+    _audit({
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "client": who,
+        "action": "delete",
+        "doc_id": res["doc_id"],
+        "status": res["status"],
+        "files_removed": len(res.get("removed", [])),
+    })
+    return JSONResponse(res)
+
+
+async def api_ingest(request):
+    who, err = _require(request, "write")
+    if err:
+        return err
+    raw = await request.body()
+    if len(raw) > MAX_BODY:
+        return _deny(413, f"body exceeds {MAX_BODY} bytes")
+    try:
+        payload = json.loads(raw or b"{}")
+    except ValueError:
+        return _deny(400, "invalid json")
+
+    filename = payload.get("filename") or "note.md"
+    if "content_b64" in payload:
+        try:
+            data = base64.b64decode(payload["content_b64"], validate=True)
+        except Exception:  # noqa: BLE001
+            return _deny(400, "content_b64 is not valid base64")
+    elif "content" in payload:
+        data = str(payload["content"]).encode()
+    else:
+        return _deny(400, "content or content_b64 is required")
+
+    result = libcore.ingest_bytes(
+        data,
+        filename,
+        domain=payload.get("domain") or "inbox",
+        tags=payload.get("tags") or [],
+        source_url=payload.get("source_url") or "",
+        title=payload.get("title") or "",
+        source_path=f"api:{who}",
+    )
+    if not result:
+        return _deny(422, "no extractable text: empty file, scanned PDF, or unsupported type")
+    _audit({
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "client": who,
+        "action": "ingest",
+        "doc_id": result["id"],
+        "status": result["status"],
+        "title": result.get("title", ""),
+        "domain": payload.get("domain") or "inbox",
+        "source_url": payload.get("source_url") or "",
+        "bytes": len(data),
+    })
+    return JSONResponse({"doc_id": f"doc:{result['id']}", **result})
+
+
+# ------------------------------------------------------------------- MCP
+mcp = MCPServer(
+    name="stacks",
+    instructions=(
+        "Stacks is a document library: originals, extracted text and a BM25 index over chunks. "
+        "Search before answering from memory. Use search() to find chunks, get_chunk() or "
+        "get_document() for exact wording, and cite chunk:<doc>:<ord> or doc:<doc>. "
+        "When you rely on a source, ingest_text() it with its source_url so the citation stays "
+        "reproducible."
+    ),
+)
+
+
+@mcp.tool()
+def search(query: str, domain: str | None = None, since: str | None = None,
+           limit: int = 8, full: bool = False) -> dict:
+    """BM25 search across document chunks.
+
+    Returns hits with chunk_id, doc_id, title, heading, pages, snippet and source_url.
+    `since` is an ISO date (YYYY-MM-DD) filtering on when the document was added.
+    """
+    limit = max(1, min(int(limit or 8), 50))
+    hits = libcore.search(query, limit=limit, domain=domain, since=since, full=bool(full))
+    return {"query": query, "count": len(hits), "hits": hits}
+
+
+@mcp.tool()
+def get_document(doc_id: str, max_chars: int = 20000) -> dict:
+    """Full metadata and text of one document. `doc_id` may be 'doc:<id>' or a bare id.
+
+    Set max_chars to truncate long documents; the response says whether it was cut.
+    """
+    meta = libcore.open_doc(doc_id)
+    if not meta:
+        return {"error": f"no such document: {doc_id}"}
+    body = libcore.read_chunk(doc_id, full=True) or {"text": ""}
+    text = body.get("text", "")
+    truncated = False
+    limit = int(max_chars or 0)
+    if limit and len(text) > limit:
+        text = text[:limit]
+        truncated = True
+    return {**meta, "text": text, "truncated": truncated}
+
+
+@mcp.tool()
+def get_chunk(doc_id: str, ord: int) -> dict:
+    """One chunk by document id and ordinal, untruncated."""
+    body = libcore.read_chunk(f"chunk:{doc_id}:{int(ord)}", full=True)
+    if not body:
+        return {"error": f"no chunk {ord} in {doc_id}"}
+    return body
+
+
+@mcp.tool()
+def stats() -> dict:
+    """Library size: documents, chunks, words, bytes, per-domain counts."""
+    return libcore.stats()
+
+
+@mcp.tool()
+def list_documents(domain: str | None = None, limit: int = 50) -> dict:
+    """Most recently added documents, optionally filtered by domain."""
+    limit = max(1, min(int(limit or 50), 500))
+    return {"documents": libcore.list_docs(domain=domain, limit=limit)}
+
+
+@mcp.tool()
+def ingest_text(content: str, title: str, domain: str = "inbox",
+                source_url: str = "", tags: list[str] | None = None) -> dict:
+    """Store a text or markdown document. Idempotent: identical bytes return status=duplicate.
+
+    Pass source_url whenever the text came from the web; it is what makes the citation
+    reproducible later.
+    """
+    if not content or not content.strip():
+        return {"error": "content is empty"}
+    filename = f"{libcore.slug(title or 'note')}.md"
+    result = libcore.ingest_bytes(
+        content.encode(),
+        filename,
+        domain=domain or "inbox",
+        tags=tags or [],
+        source_url=source_url or "",
+        title=title or "",
+        source_path=f"mcp:{CLIENT.get()}",
+    )
+    if not result:
+        return {"error": "ingest failed"}
+    _audit({
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "client": CLIENT.get(),
+        "action": "ingest",
+        "doc_id": result["id"],
+        "status": result["status"],
+        "title": result.get("title", title),
+        "domain": domain or "inbox",
+        "source_url": source_url or "",
+        "bytes": len(content),
+    })
+    return {"doc_id": f"doc:{result['id']}", **result}
+
+
+def _allowed_hosts():
+    """Host headers the MCP transport accepts. Override with STACKS_ALLOWED_HOSTS.
+
+    Defaults to localhost plus every address this machine answers to. Behind a
+    reverse proxy or a DNS name, list the names explicitly, comma separated.
+    """
+    raw = os.environ.get("STACKS_ALLOWED_HOSTS", "").strip()
+    if raw:
+        return [h.strip() for h in raw.split(",") if h.strip()]
+    port = os.environ.get("STACKS_PORT", "8765")
+    names = ["localhost", "127.0.0.1", socket.gethostname(), socket.getfqdn()]
+    try:
+        names += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
+    hosts = []
+    for name in names:
+        for form in (name, f"{name}:{port}"):
+            if form and form not in hosts:
+                hosts.append(form)
+    return hosts
+
+
+def _allowed_origins():
+    raw = os.environ.get("STACKS_ALLOWED_ORIGINS", "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    port = os.environ.get("STACKS_PORT", "8765")
+    return [f"http://{h}:{port}" for h in ("localhost", "127.0.0.1")]
+
+
+mcp_app = mcp.streamable_http_app(
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=_allowed_hosts(),
+        allowed_origins=_allowed_origins(),
+    )
+)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    async with mcp_app.router.lifespan_context(app):
+        yield
+
+
+class MCPAuthMiddleware:
+    """Bearer check for the MCP endpoint; REST routes authenticate themselves."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith("/mcp"):
+            headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+            auth = headers.get("authorization", "")
+            ok = False
+            if auth.lower().startswith("bearer "):
+                presented = auth[7:].strip().encode()
+                for name, rec in _tokens().items():
+                    if hmac.compare_digest(presented, str(rec.get("token", "")).encode()):
+                        CLIENT.set(name)
+                        ok = True
+                        break
+            if not ok:
+                await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app = Starlette(
+    routes=[
+        Route("/healthz", healthz),
+        Route("/api/stats", api_stats),
+        Route("/api/search", api_search),
+        Route("/api/docs", api_docs),
+        Route("/api/doc/{doc_id:path}", api_delete_doc, methods=["DELETE"]),
+        Route("/api/doc/{doc_id:path}", api_doc),
+        Route("/api/chunk/{doc_id}/{ord}", api_chunk),
+        Route("/api/ingest", api_ingest, methods=["POST"]),
+        Mount("/", app=mcp_app),
+    ],
+    lifespan=lifespan,
+)
+app.add_middleware(MCPAuthMiddleware)

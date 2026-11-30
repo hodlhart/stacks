@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""stacks-token - manage bearer tokens for a Stacks server.
+
+    stacks-token list
+    stacks-token add hermes --scopes read,write
+    stacks-token rotate hermes
+    stacks-token remove hermes
+
+The server re-reads the token file on every request, so changes apply at once.
+Run as root, or as the user that owns the file.
+"""
+import argparse
+import json
+import os
+import secrets
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+TOKENS = Path(os.environ.get("STACKS_TOKENS", "/etc/stacks/tokens.json"))
+
+
+def load():
+    try:
+        return json.loads(TOKENS.read_text())
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        sys.exit(f"stacks-token: {TOKENS} is not valid JSON")
+
+
+def save(data):
+    TOKENS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = TOKENS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    os.chmod(tmp, 0o600)
+    tmp.replace(TOKENS)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="stacks-token", description="manage Stacks API tokens")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="names and scopes, never the tokens")
+    p = sub.add_parser("add", help="create a token and print it once")
+    p.add_argument("name")
+    p.add_argument("--scopes", default="read,write")
+    p = sub.add_parser("rotate", help="replace a token, print the new one")
+    p.add_argument("name")
+    p = sub.add_parser("remove", help="delete a token")
+    p.add_argument("name")
+    a = ap.parse_args()
+
+    data = load()
+
+    if a.cmd == "list":
+        if not data:
+            print("no tokens")
+        for name, rec in sorted(data.items()):
+            scopes = ",".join(rec.get("scopes", ["read"]))
+            print(f"{name:20s} {scopes:12s} created {rec.get('created', '?')}")
+        return
+
+    if a.cmd == "add":
+        if a.name in data:
+            sys.exit(f"stacks-token: '{a.name}' already exists; use rotate")
+        data[a.name] = {
+            "token": secrets.token_hex(24),
+            "scopes": [s.strip() for s in a.scopes.split(",") if s.strip()],
+            "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        save(data)
+        print(data[a.name]["token"])
+        return
+
+    if a.cmd == "rotate":
+        if a.name not in data:
+            sys.exit(f"stacks-token: no token named '{a.name}'")
+        data[a.name]["token"] = secrets.token_hex(24)
+        data[a.name]["rotated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        save(data)
+        print(data[a.name]["token"])
+        return
+
+    if a.cmd == "remove":
+        if a.name not in data:
+            sys.exit(f"stacks-token: no token named '{a.name}'")
+        del data[a.name]
+        save(data)
+        print(f"removed {a.name}")
+        return
+
+
+if __name__ == "__main__":
+    main()

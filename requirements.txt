@@ -1,0 +1,8 @@
+# Runtime dependencies for the Stacks server.
+# The CLI needs only libcore + pymupdf; the server adds Starlette, uvicorn and mcp.
+mcp>=2.3,<3
+# 2.x pulls onnxruntime, numpy and pymupdf4llm — hundreds of megabytes for OCR and
+# layout features this tool never calls. 1.26 is a single dependency-free wheel.
+pymupdf>=1.24,<2
+starlette>=1.0,<2
+uvicorn>=0.30,<1

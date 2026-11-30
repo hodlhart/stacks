@@ -89,7 +89,7 @@ class _HTMLText(HTMLParser):
         if tag in self.SKIP and self._skip:
             self._skip -= 1
         elif tag in ("td", "th"):
-            # keep table cells apart; table-heavy docs are mostly tables
+            # keep table cells apart; documentation is mostly tables
             self.out.append(" | ")
         elif tag == "tr":
             self.out.append("\n")

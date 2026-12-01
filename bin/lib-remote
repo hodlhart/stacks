@@ -119,6 +119,7 @@ def cmd_search(a):
     data = api("GET", "/api/search", params={
         "q": a.query, "limit": a.limit, "domain": a.domain,
         "since": a.since, "tag": a.tag, "full": "1" if a.full else "",
+        "added_by": a.added_by,
     })
     hits = data.get("hits", [])
     if a.json:
@@ -128,7 +129,8 @@ def cmd_search(a):
         print("no matches")
     for h in hits:
         loc = f"p.{h['pages']}" if h["pages"] else ""
-        print(f"\n[{h['chunk_id']}] {h['title']} {loc}  ({h['domain']})")
+        who = f"  by {h['added_by']}" if h.get("added_by") else ""
+        print(f"\n[{h['chunk_id']}] {h['title']} {loc}  ({h['domain']}){who}")
         print(f"  {h['heading']}")
         print("  " + (h["snippet"] or "").replace("\n", " "))
 
@@ -161,13 +163,15 @@ def cmd_read(a):
 
 def cmd_ls(a):
     rows = api("GET", "/api/docs", params={"domain": a.domain, "tag": a.tag,
+                                           "added_by": a.added_by,
                                            "limit": a.limit})["documents"]
     if a.json:
         print(json.dumps(rows, indent=1))
     else:
         for r in rows:
             src = " <- " + r["source_url"] if r.get("source_url") else ""
-            print(f"{r['doc_id']}  {r['domain']:10s} {r['words']:6d}w  {r['title'][:58]}{src}")
+            who = f"  by {r['added_by']}" if r.get("added_by") else ""
+            print(f"{r['doc_id']}  {r['domain']:10s} {r['words']:6d}w  {r['title'][:58]}{who}{src}")
         print(f"{len(rows)} document(s)")
 
 
@@ -250,6 +254,7 @@ def main():
     p.add_argument("--domain")
     p.add_argument("--since")
     p.add_argument("--tag")
+    p.add_argument("--added-by", help="only documents added by this token")
     p.add_argument("--full", action="store_true")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_search)
@@ -285,6 +290,7 @@ def main():
     p = sub.add_parser("ls", help="list documents, newest first")
     p.add_argument("--domain")
     p.add_argument("--tag")
+    p.add_argument("--added-by", help="only documents added by this token")
     p.add_argument("--limit", type=int, default=50)
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_ls)

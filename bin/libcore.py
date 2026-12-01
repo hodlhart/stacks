@@ -6,6 +6,7 @@ import the same code instead of re-implementing it. Set the root with
 LIBRARY_ROOT or by calling set_root().
 """
 import hashlib
+import getpass
 import json
 import os
 import re
@@ -89,7 +90,7 @@ class _HTMLText(HTMLParser):
         if tag in self.SKIP and self._skip:
             self._skip -= 1
         elif tag in ("td", "th"):
-            # keep table cells apart; documentation is mostly tables
+            # keep table cells apart; TRaSH-style docs are mostly tables
             self.out.append(" | ")
         elif tag == "tr":
             self.out.append("\n")
@@ -189,7 +190,7 @@ def connect():
     create table if not exists docs(
       id text primary key, path text, title text, domain text, kind text,
       source_url text, fetched_at text, added_at text, pages int, words int,
-      size int, sha256 text, tags text);
+      size int, sha256 text, tags text, added_by text);
     create table if not exists chunks(
       id integer primary key autoincrement, doc_id text, ord int,
       heading text, text text, page_from int, page_to int);
@@ -198,6 +199,10 @@ def connect():
       tokenize="unicode61 remove_diacritics 2");
     create index if not exists idx_chunks_doc on chunks(doc_id, ord);
     """)
+    # Added after the first release. CREATE TABLE IF NOT EXISTS never adds a
+    # column to an existing database, so migrate on every connect.
+    if "added_by" not in {row[1] for row in db.execute("pragma table_info(docs)")}:
+        db.execute("alter table docs add column added_by text")
     return db
 
 
@@ -219,7 +224,7 @@ def _previous_meta(doc_id, sha):
 
 
 def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="",
-                 source_path="", replace=None, dry_run=False):
+                 source_path="", replace=None, dry_run=False, added_by=""):
     """Store one document from memory. Returns the same dict shape as ingest()."""
     ext = Path(filename).suffix.lower()
     if ext not in EXTRACTORS:
@@ -296,6 +301,10 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     fetched_at = (prev or {}).get("fetched_at") or now
     added_at = (prev or {}).get("added_at") or now
+    # Attribution: who ingested this copy. A rebuild from stored originals keeps
+    # the original contributor rather than crediting whoever ran the rebuild, and
+    # a sidecar that predates attribution can still be filled in by the caller.
+    added_by = (prev or {}).get("added_by") or added_by
 
     if dry_run:
         db.close()
@@ -322,16 +331,19 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
     (meta_dir() / f"{doc_id}.json").write_text(json.dumps({
         "id": doc_id, "title": title, "domain": domain, "kind": ext.lstrip("."),
         "source_url": source_url, "fetched_at": fetched_at, "added_at": added_at,
+        "added_by": added_by,
         "sha256": sha, "size": len(data), "words": words, "pages": pages,
         "tags": list(tags), "original": str(dest.relative_to(_root)),
         "source_path": source_path or (prev or {}).get("source_path", ""),
         "replaces": target["doc_id"] if target else "",
     }, indent=1))
 
-    db.execute("insert into docs values(?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+    db.execute("insert into docs(id,path,title,domain,kind,source_url,fetched_at,"
+               "added_at,pages,words,size,sha256,tags,added_by)"
+               " values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
         doc_id, str(dest.relative_to(_root)), title, domain, ext.lstrip("."),
         source_url, fetched_at, added_at, pages, words, len(data), sha,
-        ",".join(tags)))
+        ",".join(tags), added_by))
     for i, c in enumerate(chunks):
         db.execute("insert into chunks(doc_id,ord,heading,text,page_from,page_to)"
                    " values(?,?,?,?,?,?)",
@@ -343,11 +355,12 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
     if target:
         delete_doc(target["doc_id"])
     return {"id": doc_id, "title": title, "chunks": len(chunks), "words": words,
-            "status": "ok", "replaced": target["doc_id"] if target else None}
+            "status": "ok", "replaced": target["doc_id"] if target else None,
+            "added_by": added_by}
 
 
 def ingest(path, domain="inbox", tags=(), source_url="", title="", replace=None,
-           dry_run=False):
+           dry_run=False, added_by=""):
     src = Path(path).expanduser()
     if not src.is_file():
         return None
@@ -355,17 +368,21 @@ def ingest(path, domain="inbox", tags=(), source_url="", title="", replace=None,
     if ext not in EXTRACTORS:
         print(f"skip (unsupported): {src}", file=sys.stderr)
         return None
+    # A local ingest has no bearer token, so name the account that ran it and
+    # let STACKS_CLIENT stand in when a wrapper wants a stable agent name.
+    added_by = added_by or os.environ.get("STACKS_CLIENT") or f"local:{getpass.getuser()}"
     return ingest_bytes(src.read_bytes(), src.name, domain, tags, source_url, title,
-                        source_path=str(src), replace=replace, dry_run=dry_run)
+                        source_path=str(src), replace=replace, dry_run=dry_run,
+                        added_by=added_by)
 
 
 # ---------------------------------------------------------------- search
-def search(query, limit=8, domain=None, since=None, full=False, tag=None):
+def search(query, limit=8, domain=None, since=None, full=False, tag=None, added_by=None):
     db = connect()
     sql = """select c.id, c.doc_id, c.ord, c.heading, c.page_from, c.page_to,
                     d.title, d.domain, d.path, d.source_url, d.fetched_at,
                     snippet(chunks_fts, 1, '[', ']', '...', 14) as snip,
-                    bm25(chunks_fts, 2.0, 1.0) as score
+                    bm25(chunks_fts, 2.0, 1.0) as score, d.added_by
              from chunks_fts
              join chunks c on c.id = chunks_fts.rowid
              join docs d on d.id = c.doc_id
@@ -380,6 +397,9 @@ def search(query, limit=8, domain=None, since=None, full=False, tag=None):
     if tag:
         sql += " and ',' || d.tags || ',' like ?"
         params.append(f"%,{tag},%")
+    if added_by:
+        sql += " and coalesce(nullif(d.added_by,''),'unknown') = ?"
+        params.append(added_by)
     sql += " order by score limit ?"
     params.append(limit)
     try:
@@ -401,6 +421,7 @@ def search(query, limit=8, domain=None, since=None, full=False, tag=None):
             "pages": f"{r[4]}-{r[5]}" if r[4] and r[4] != r[5] else (r[4] or None),
             "snippet": r[11] if full else textwrap.shorten(r[11] or "", 400, placeholder=" ..."),
             "source_url": r[9] or None, "fetched_at": (r[10] or "")[:10],
+            "added_by": r[13] or None,
             "text_file": str(text_dir() / f"{r[1]}.md"),
             "score": round(-r[12], 4),
         })
@@ -414,21 +435,26 @@ def stats():
                       " from docs").fetchone()
     chunks = db.execute("select count(*) from chunks").fetchone()[0]
     doms = db.execute("select domain, count(*) from docs group by domain order by 2 desc").fetchall()
+    contributors = db.execute(
+        "select coalesce(nullif(added_by,''),'unknown') as who, count(*) from docs"
+        " group by who order by 2 desc").fetchall()
     db.close()
     return {"documents": docs[0], "words": docs[1], "bytes": docs[2],
-            "chunks": chunks, "domains": dict(doms), "root": str(_root)}
+            "chunks": chunks, "domains": dict(doms), "contributors": dict(contributors),
+            "root": str(_root)}
 
 
 def open_doc(ref):
     doc_id = ref.split(":")[1] if ref.startswith("doc:") else ref
     db = connect()
-    row = db.execute("select id,title,domain,kind,source_url,fetched_at,pages,words,path"
-                     " from docs where id=?", (doc_id,)).fetchone()
+    row = db.execute("select id,title,domain,kind,source_url,fetched_at,pages,words,path,"
+                     "added_by from docs where id=?", (doc_id,)).fetchone()
     db.close()
     if not row:
         return None
     return {"doc_id": f"doc:{row[0]}", "title": row[1], "domain": row[2], "kind": row[3],
             "source_url": row[4], "fetched_at": row[5], "pages": row[6], "words": row[7],
+            "added_by": row[9] or None,
             "original": str(_root / row[8]), "text_file": str(text_dir() / f"{row[0]}.md")}
 
 
@@ -566,7 +592,7 @@ def delete_doc(ref):
             "removed": removed, "missing": missing}
 
 
-def list_docs(domain=None, limit=500, offset=0, tag=None):
+def list_docs(domain=None, limit=500, offset=0, tag=None, added_by=None):
     """Light listing for other surfaces (HTTP/MCP), including provenance."""
     db = connect()
     where, args = [], []
@@ -576,14 +602,18 @@ def list_docs(domain=None, limit=500, offset=0, tag=None):
     if tag:
         where.append("',' || tags || ',' like ?")
         args.append(f"%,{tag},%")
-    sql = ("select id,title,domain,kind,words,added_at,fetched_at,source_url from docs"
+    if added_by:
+        where.append("coalesce(nullif(added_by,''),'unknown') = ?")
+        args.append(added_by)
+    sql = ("select id,title,domain,kind,words,added_at,fetched_at,source_url,added_by"
+           " from docs"
            + (" where " + " and ".join(where) if where else "")
            + " order by added_at desc limit ? offset ?")
     rows = db.execute(sql, tuple(args) + (limit, offset)).fetchall()
     db.close()
     return [{"doc_id": f"doc:{r[0]}", "title": r[1], "domain": r[2], "kind": r[3],
              "words": r[4], "added_at": r[5], "fetched_at": r[6],
-             "source_url": r[7]} for r in rows]
+             "source_url": r[7], "added_by": r[8] or None} for r in rows]
 
 
 def verify():

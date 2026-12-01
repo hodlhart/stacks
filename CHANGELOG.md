@@ -2,6 +2,25 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.2.1 — 2026-12-01
+
+**Core**
+
+- Documents record `added_by`: the name of the token that ingested them. It is written to
+  the `docs` table and the `meta/<id>.json` sidecar, and inherits on a rebuild so a
+  re-ingest from stored originals keeps the original contributor.
+- `search(added_by=)` and `list_docs(added_by=)` filter on it; `unknown` matches documents
+  stored before attribution existed. `stats()` reports a `contributors` count.
+- Existing databases migrate on connect: the column is added if missing, no rebuild.
+
+**Surfaces**
+
+- `added_by` on `/api/doc/<id>`, `/api/docs` and `/api/search`, plus `added_by=` filters;
+  it is taken from the bearer token, never the payload.
+- MCP `search` and `list_documents` accept `added_by`.
+- CLI `ls` and `search` accept `--added-by` and print the contributor; `ingest --added-by`
+  names the contributor for a local ingest (remote ingests use the token).
+
 ## 0.2.0 — 2026-11-30
 
 **Core**

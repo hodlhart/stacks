@@ -109,6 +109,7 @@ async def api_search(request):
         since=p.get("since") or None,
         full=p.get("full") in ("1", "true", "yes"),
         tag=p.get("tag") or None,
+        added_by=p.get("added_by") or None,
     )
     return JSONResponse({"query": q, "hits": hits})
 
@@ -124,7 +125,8 @@ async def api_docs(request):
         limit = 100
     return JSONResponse({"documents": libcore.list_docs(domain=p.get("domain") or None,
                                                         limit=limit,
-                                                        tag=p.get("tag") or None)})
+                                                        tag=p.get("tag") or None,
+                                                        added_by=p.get("added_by") or None)})
 
 
 async def api_doc(request):
@@ -207,6 +209,7 @@ async def api_ingest(request):
         source_path=f"api:{who}",
         replace=payload.get("replace") or None,
         dry_run=bool(payload.get("dry_run")),
+        added_by=who,
     )
     if not result:
         return _deny(422, "no extractable text: empty file, scanned PDF, or unsupported type")
@@ -294,16 +297,18 @@ mcp = MCPServer(
 
 @mcp.tool()
 def search(query: str, domain: str | None = None, since: str | None = None,
-           tag: str | None = None, limit: int = 8, full: bool = False) -> dict:
+           tag: str | None = None, limit: int = 8, full: bool = False,
+           added_by: str | None = None) -> dict:
     """BM25 search across document chunks.
 
-    Returns hits with chunk_id, doc_id, title, heading, pages, snippet and source_url.
-    `since` is an ISO date (YYYY-MM-DD) filtering on when the document was added.
-    `tag` filters on a tag recorded at ingest time.
+    Returns hits with chunk_id, doc_id, title, heading, pages, snippet, source_url
+    and added_by. `since` is an ISO date (YYYY-MM-DD) filtering on when the document
+    was added. `tag` filters on a tag recorded at ingest time. `added_by` filters on
+    the token that ingested the document.
     """
     limit = max(1, min(int(limit or 8), 50))
     hits = libcore.search(query, limit=limit, domain=domain, since=since,
-                          full=bool(full), tag=tag)
+                          full=bool(full), tag=tag, added_by=added_by)
     return {"query": query, "count": len(hits), "hits": hits}
 
 
@@ -371,10 +376,11 @@ def stats() -> dict:
 
 
 @mcp.tool()
-def list_documents(domain: str | None = None, limit: int = 50) -> dict:
-    """Most recently added documents, optionally filtered by domain."""
+def list_documents(domain: str | None = None, limit: int = 50,
+                   added_by: str | None = None) -> dict:
+    """Most recently added documents, optionally filtered by domain or contributor."""
     limit = max(1, min(int(limit or 50), 500))
-    return {"documents": libcore.list_docs(domain=domain, limit=limit)}
+    return {"documents": libcore.list_docs(domain=domain, limit=limit, added_by=added_by)}
 
 
 @mcp.tool()
@@ -383,10 +389,11 @@ def ingest_text(content: str, title: str, domain: str = "inbox",
                 replace_doc: str | None = None) -> dict:
     """Store a text or markdown document. Idempotent: identical bytes return status=duplicate.
 
-    Pass source_url whenever the text came from the web; it is what makes the citation
-    reproducible later. Pass replace_doc with a document id to replace it in one step:
-    the new copy inherits its title, domain and source_url, and the old one is removed
-    only after the new one is stored. Use diff_document first to see what changed.
+    The document is attributed to the token that called this tool. Pass source_url
+    whenever the text came from the web; it is what makes the citation reproducible
+    later. Pass replace_doc with a document id to replace it in one step: the new copy
+    inherits its title, domain and source_url, and the old one is removed only after
+    the new one is stored. Use diff_document first to see what changed.
     """
     if not content or not content.strip():
         return {"error": "content is empty"}
@@ -400,6 +407,7 @@ def ingest_text(content: str, title: str, domain: str = "inbox",
         title=title or "",
         source_path=f"mcp:{CLIENT.get()}",
         replace=replace_doc or None,
+        added_by=CLIENT.get(),
     )
     if not result:
         return {"error": "ingest failed"}

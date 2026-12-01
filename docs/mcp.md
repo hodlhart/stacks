@@ -15,8 +15,9 @@ token instead; it can search and read but not ingest or delete. Tokens are re-re
 every request, so a new one works immediately — no restart.
 
 Give each agent its own token rather than sharing one. Nothing limits how many agents
-use the server at once — reads are concurrent, writes are serialised by SQLite — and a
-token per agent is what makes the audit trail say who stored or deleted what.
+use the server at once — reads are concurrent, writes are serialised by SQLite — and the
+token name is stamped on every document that agent stores, so the library itself says who
+added what. `search` and `list_documents` take `added_by` to filter on it.
 
 ## 2. Point a client at it
 

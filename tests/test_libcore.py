@@ -3,6 +3,8 @@
 Run with:  python3 -m unittest discover -s tests -v
 Only text inputs are used, so PyMuPDF is not required for this suite.
 """
+import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -173,6 +175,48 @@ class CoreTest(unittest.TestCase):
         out = libcore.verify()
         self.assertFalse(out["ok"])
         self.assertIn(res["id"], out["problems"]["missing_text"])
+
+    def test_attribution_survives_every_surface(self):
+        p = self.write("a.md", "attribution body alpha\n")
+        res = libcore.ingest(str(p), domain="garden", added_by="research")
+        self.assertEqual(res["added_by"], "research")
+        self.assertEqual(libcore.open_doc(res["id"])["added_by"], "research")
+        self.assertEqual(libcore.search("attribution")[0]["added_by"], "research")
+        self.assertEqual(len(libcore.list_docs(added_by="research")), 1)
+        self.assertEqual(len(libcore.list_docs(added_by="other")), 0)
+        self.assertEqual(libcore.stats()["contributors"], {"research": 1})
+        sidecar = json.loads((self.root / "meta" / f"{res['id']}.json").read_text())
+        self.assertEqual(sidecar["added_by"], "research")
+
+    def test_attribution_defaults_to_local_account(self):
+        p = self.write("b.md", "attribution body beta\n")
+        res = libcore.ingest(str(p))
+        self.assertTrue(res["added_by"].startswith("local:"))
+
+    def test_attribution_migrates_an_old_database(self):
+        (self.root / "index").mkdir()
+        db = sqlite3.connect(self.root / "index" / "library.db")
+        db.execute("create table docs(id text primary key, path text, title text,"
+                   " domain text, kind text, source_url text, fetched_at text,"
+                   " added_at text, pages int, words int, size int, sha256 text,"
+                   " tags text)")
+        db.execute("insert into docs values('old000000000','x','t','d','md','','','',"
+                   "null,1,1,'s','')")
+        db.commit()
+        db.close()
+        p = self.write("c.md", "attribution body gamma\n")
+        res = libcore.ingest(str(p), added_by="research")
+        self.assertEqual(res["status"], "ok")
+        self.assertIsNone(libcore.open_doc("old000000000")["added_by"])
+        self.assertEqual(libcore.open_doc(res["id"])["added_by"], "research")
+
+    def test_rebuild_keeps_the_original_contributor(self):
+        p = self.write("d.md", "attribution body delta\n")
+        first = libcore.ingest(str(p), added_by="research")
+        (self.root / "index" / "library.db").unlink()
+        again = libcore.ingest(str(p), added_by="someone-else")
+        self.assertEqual(again["id"], first["id"])
+        self.assertEqual(again["added_by"], "research")
 
 
 if __name__ == "__main__":

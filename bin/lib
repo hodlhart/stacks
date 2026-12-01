@@ -32,6 +32,7 @@ def main():
     p.add_argument("--source-url", default="")
     p.add_argument("--title", default="")
     p.add_argument("--replace", help="replace this document, keeping its title, domain and source")
+    p.add_argument("--added-by", default="", help="who gets credited (default: $STACKS_CLIENT or local:<user>)" )
     p.add_argument("--dry-run", action="store_true", help="report what would be stored, write nothing")
     p.add_argument("--json", action="store_true")
 
@@ -41,6 +42,7 @@ def main():
     p.add_argument("--domain")
     p.add_argument("--since")
     p.add_argument("--tag")
+    p.add_argument("--added-by")
     p.add_argument("--full", action="store_true")
     p.add_argument("--json", action="store_true")
 
@@ -71,6 +73,7 @@ def main():
     p = sub.add_parser("ls", help="list documents, newest first")
     p.add_argument("--domain")
     p.add_argument("--tag")
+    p.add_argument("--added-by")
     p.add_argument("--limit", type=int, default=50)
     p.add_argument("--json", action="store_true")
 
@@ -93,7 +96,7 @@ def main():
             sys.exit("lib: --replace takes exactly one file")
         results = [libcore.ingest(t, a.domain, [x for x in a.tags.split(",") if x],
                                   a.source_url, a.title, replace=a.replace,
-                                  dry_run=a.dry_run) for t in targets]
+                                  dry_run=a.dry_run, added_by=a.added_by) for t in targets]
         results = [r for r in results if r]
         if a.json:
             print(json.dumps(results, indent=1))
@@ -114,7 +117,8 @@ def main():
             print(f"{len(results)} file(s) processed")
         return
     if a.cmd == "search":
-        res = libcore.search(a.query, a.limit, a.domain, a.since, a.full, a.tag)
+        res = libcore.search(a.query, limit=a.limit, domain=a.domain, since=a.since,
+                             full=a.full, tag=a.tag, added_by=a.added_by)
         if a.json:
             print(json.dumps({"query": a.query, "hits": res}, indent=1))
         else:
@@ -122,7 +126,8 @@ def main():
                 print("no matches")
             for h in res:
                 loc = f"p.{h['pages']}" if h["pages"] else ""
-                print(f"\n[{h['chunk_id']}] {h['title']} {loc}  ({h['domain']})")
+                who = f"  by {h['added_by']}" if h.get("added_by") else ""
+                print(f"\n[{h['chunk_id']}] {h['title']} {loc}  ({h['domain']}){who}")
                 print(f"  {h['heading']}")
                 print("  " + (h["snippet"] or "").replace("\n", " "))
         return
@@ -183,13 +188,15 @@ def main():
             sys.exit(1)
         return
     if a.cmd == "ls":
-        rows = libcore.list_docs(domain=a.domain, limit=a.limit, tag=a.tag)
+        rows = libcore.list_docs(domain=a.domain, limit=a.limit, tag=a.tag,
+                                 added_by=a.added_by)
         if a.json:
             print(json.dumps(rows, indent=1))
         else:
             for r in rows:
                 src = " <- " + r["source_url"] if r.get("source_url") else ""
-                print(f"{r['doc_id']}  {r['domain']:10s} {r['words']:6d}w  {r['title'][:58]}{src}")
+                who = f"  by {r['added_by']}" if r.get("added_by") else ""
+                print(f"{r['doc_id']}  {r['domain']:10s} {r['words']:6d}w  {r['title'][:58]}{who}{src}")
             print(f"{len(rows)} document(s)")
         return
     if a.cmd == "verify":
@@ -207,7 +214,8 @@ def main():
         res = libcore.stats()
         print(json.dumps(res, indent=1) if a.json else
               f"{res['documents']} docs, {res['chunks']} chunks, {res['words']:,} words, "
-              f"{res['bytes']/1e6:.1f} MB\nroot: {res['root']}\ndomains: {res['domains']}")
+              f"{res['bytes']/1e6:.1f} MB\nroot: {res['root']}\n"
+              f"domains: {res['domains']}\ncontributors: {res['contributors']}")
 
 
 if __name__ == "__main__":

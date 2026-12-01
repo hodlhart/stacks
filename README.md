@@ -166,6 +166,7 @@ lib read chunk:ID:N      # one chunk
 lib rm doc:ID            # delete document, text and original
 lib diff doc:ID --file new.html   # what changed since this copy was stored
 lib verify               # index and files agree?
+lib reindex-aliases      # rebuild old-id aliases from the sidecars
 lib stats
 ```
 
@@ -217,8 +218,10 @@ record where they came from.
 - **Tokens, not accounts.** Each client gets a bearer token with `read` or `write` scope.
   Tokens live in one file, mode 600, re-read on every request, so rotation needs no
   restart.
-- **Writes leave a trail.** Every ingest and delete appends a JSON line: client, time,
-  document id, source URL. Deletes are permanent; there is no trash can.
+- **Writes leave a trail.** Every ingest and delete through the API appends a JSON line:
+  client, time, action, document id and source URL. Command-line writes record the
+  contributor in each document's sidecar instead. Deletes are permanent; there is no trash
+  can.
 
 The full threat model is in [SECURITY.md](SECURITY.md).
 

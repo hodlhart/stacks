@@ -192,6 +192,7 @@ async def api_delete_doc(request):
         "action": "delete",
         "doc_id": res["doc_id"],
         "status": res["status"],
+        "source_url": res.get("source_url", ""),
         "files_removed": len(res.get("removed", [])),
     })
     return JSONResponse(res)
@@ -228,7 +229,7 @@ async def api_ingest(request):
             tags=payload.get("tags") or [],
             source_url=payload.get("source_url") or "",
             title=payload.get("title") or "",
-            source_path=f"api:{who}",
+            source_path=payload.get("source_path") or f"api:{who}",
             replace=payload.get("replace") or None,
             dry_run=bool(payload.get("dry_run")),
             added_by=who or "",
@@ -317,9 +318,10 @@ mcp = MCPServer(
         "Stacks is a document library: originals, extracted text and a BM25 index over chunks. "
         "Search before answering from memory. Use search() to find chunks, get_chunk() or "
         "get_document() for exact wording, and cite chunk:<doc>:<ord> or doc:<doc>. "
-        "When you rely on a source, ingest_text() it with its source_url so the citation stays "
-        "reproducible. Before choosing a domain for ingest_text(), call list_domains() and "
-        "reuse an existing one."
+        "When you rely on a source, ingest_text() it with its source_url: the tool requires "
+        "one, so pass allow_no_source=True only for material that has no linkable source. "
+        "Before choosing a domain for ingest_text(), call list_domains() and reuse an "
+        "existing one."
     ),
 )
 

@@ -2,6 +2,16 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.3.1 (2026-12-01)
+
+- Delete audit lines carry `source_url`, and `/api/ingest` accepts `source_path`, so a
+  remote ingest records the file it came from instead of only `api:<token>`. `lib-remote`
+  sends it.
+- The MCP instructions state that `ingest_text` requires `source_url`, matching what the
+  tool already enforces.
+- Docs: the audit line's fields are documented per action, and rebuilding the index from
+  `originals/` now says to run `lib reindex-aliases` afterwards.
+
 ## 0.3.0 (2026-12-01)
 
 **Citation lifetime**

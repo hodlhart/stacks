@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover - stdlib always present
 
 CHUNK_WORDS = 650
 OVERLAP_WORDS = 80
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 _root = Path(os.environ.get("LIBRARY_ROOT", Path.home() / "library"))
 
@@ -684,6 +684,7 @@ def delete_doc(ref, actor="", tombstone=True):
         except OSError as exc:
             missing.append(f"{p}: {exc}")
     return {"doc_id": f"doc:{doc_id}", "status": "deleted",
+            "source_url": row[3] or "",
             "deleted_at": now if tombstone else None, "deleted_by": actor or None,
             "removed": removed, "missing": missing}
 

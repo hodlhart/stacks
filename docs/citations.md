@@ -26,6 +26,10 @@ id; different bytes are a different document, even when the title is the same.
   `/api/doc/<id>` answers **410** with `deleted_at` and `deleted_by`, rather than 404.
   Nothing restores a deleted document, and no id resolves to it.
 
+The alias table is derived data. If the index is rebuilt from `originals/` and `meta/`,
+run `lib reindex-aliases` afterwards: the documents return, but the old → new map has to be
+rebuilt from the `replaces` field in each sidecar.
+
 ## Citing in an answer
 
 Quote from the stored text, not from memory, and name the document and page:

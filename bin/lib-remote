@@ -71,17 +71,21 @@ def cmd_ingest(a):
             if path.suffix.lower() not in SUPPORTED:
                 print(f"skip (unsupported): {path}", file=sys.stderr)
                 continue
-            items.append((path.name, path.read_bytes()))
+            items.append((str(path), path.read_bytes()))
 
     tags = [t for t in a.tags.split(",") if t]
     results = []
-    for name, data in items:
+    for src, data in items:
+        name = Path(src).name
         payload = {
             "filename": name,
             "domain": a.domain,
             "tags": tags,
             "source_url": a.source_url,
             "title": a.title,
+            # The server cannot see the caller's disk; this is the only record of
+            # which file the bytes came from.
+            "source_path": "stdin" if name == "stdin.md" else src,
         }
         if a.replace:
             payload["replace"] = a.replace

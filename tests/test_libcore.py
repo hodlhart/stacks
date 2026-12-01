@@ -203,8 +203,10 @@ class CoreTest(unittest.TestCase):
 
     def test_deleted_document_leaves_a_tombstone(self):
         path = self.write("gone.md", "temporary document\n")
-        res = libcore.ingest(str(path), domain="garden", added_by="research")
-        libcore.delete_doc(res["id"], actor="archivist")
+        res = libcore.ingest(str(path), domain="garden", added_by="research",
+                             source_url="https://example.com/gone")
+        deleted = libcore.delete_doc(res["id"], actor="archivist")
+        self.assertEqual(deleted["source_url"], "https://example.com/gone")
         self.assertIsNone(libcore.open_doc(res["id"]))
         gone = libcore.tombstone(res["id"])
         self.assertIsNotNone(gone)

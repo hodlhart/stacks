@@ -14,16 +14,19 @@ All endpoints except `/healthz` need `Authorization: Bearer <token>`.
 | GET | `/api/docs?limit=&domain=&tag=&added_by=` | read | recent documents |
 | GET | `/api/doc/<id>?text=1` | read | metadata, optionally full text |
 | GET | `/api/chunk/<doc>/<ord>` | read | one chunk |
-| POST | `/api/ingest` | write | `{content}` or `{content_b64}` + filename, title, domain, source_url, tags; attributed to the calling token |
-| DELETE | `/api/doc/<id>` | write | remove document, text, sidecar and original |
+| POST | `/api/ingest` | write | `{content}` or `{content_b64}` + filename, title, domain, source_url, source_path, tags; attributed to the calling token |
+| DELETE | `/api/doc/<id>` | write | remove document, text, sidecar and original; answers 410 on a later read |
 
 ```bash
 TOKEN="<the token printed by stacks-token add>"
 curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8765/api/search?q=kevin&limit=3"
 ```
 
-Every ingest and delete appends a line to `/var/log/stacks/ingest.jsonl` with the client
-name, document id, title, bytes and status.
+Every ingest, delete and diff made through the API appends a line to
+`/var/log/stacks/ingest.jsonl`: the client name, the action, the document id and the status.
+An ingest line adds the title, bytes and source URL; a delete line adds the source URL and
+how many files were removed. Local CLI writes are recorded in the document's sidecar
+(`added_by`, `added_at`) rather than this log.
 
 Attribution is recorded on the document itself. `added_by` comes from the bearer token,
 never from the request body, so a client cannot claim to be another one. It is returned by

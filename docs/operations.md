@@ -24,7 +24,9 @@ sudo systemctl start stacks.service
 
 Restore into a fresh install with the service stopped. `index/library.db` can be
 rebuilt from `originals/` + `meta/` (`lib ingest originals/<domain>/`), but only the
-sidecars restore provenance, so keep both.
+sidecars restore provenance, so keep both. A rebuild recreates documents, not the old-id
+map: run `lib reindex-aliases` afterwards so citations to replaced documents keep
+resolving.
 
 ## Writes and concurrency
 

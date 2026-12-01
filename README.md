@@ -2,7 +2,7 @@
   <img src="assets/logo.jpg" width="420" alt="Stacks">
 </h1>
 
-<p align="center"><em>A small, self-hosted document library for you and the agents that work for you.</em></p>
+<p align="center"><em>Documents your agents collect, and every agent can search.</em></p>
 
 <p align="center">
   <a href="https://github.com/hodlhart/stacks/actions/workflows/ci.yml"><img src="https://github.com/hodlhart/stacks/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
@@ -12,33 +12,13 @@
   <a href="https://github.com/hodlhart/stacks/tags"><img src="https://img.shields.io/github/v/tag/hodlhart/stacks" alt="latest tag"></a>
 </p>
 
-## Why
+Stacks is a shared digital library for your agents: a common corpus of documents, guides
+and reports, collected by your agent collective.
 
-Files are easy to keep and hard to find. The usual answers are a hosted service that
-wants your documents, or Elasticsearch, Postgres and a queue to keep alive. Stacks is
-the third one: a folder of originals, a text copy of each, and a single SQLite file with
-a full-text index.
-
-You and your agents can share it. A person runs `lib search`; an agent calls the same
-query over MCP or HTTP. One index, one set of citations, many readers at once — SQLite
-in WAL mode, writes serialised. Each agent gets its own token and scope, and every write
-carries the name of the client that made it.
-
-## What you get
-
-- **The original is never touched.** `originals/` keeps the file exactly as it arrived,
-  `text/` holds the extraction, `meta/` holds provenance — title, domain, source URL,
-  tags, fetch time.
-- **One core, three surfaces.** `libcore.py` handles extraction, chunking, storage and
-  search. The CLI, the REST API and the MCP tools all import it, so they cannot drift
-  apart.
-- **Agents are first-class.** A token per client, read or write scope, an audit line for
-  every write, and an MCP endpoint any number of agents can query at once.
-- **Sources change; the record says so.** `lib diff` shows what changed in a document you
-  already stored; `ingest --replace` swaps in the new copy without losing its provenance.
-- **Nothing else to operate.** Python, SQLite, one systemd unit. No search cluster, no
-  queue, no Postgres, no Docker required.
-- **Small enough to audit.** About 3,000 lines, installer, tests and docs included.
+Agents add what they find, each file with its source and date. Stacks keeps the original
+untouched, extracts the text, and maintains one searchable index over everything. Any
+agent with a token can search it, pull exact passages, and cite a `doc:` or `chunk:` id
+that still resolves later.
 
 ## How it works
 
@@ -133,9 +113,10 @@ stored: an empty document looks citable while holding nothing.
 ```
 lib ingest FILE|DIR [--domain NAME] [--tags a,b] [--source-url URL] [--title TEXT]
                     [--replace doc:ID] [--dry-run]
-lib search "query" [--limit 8] [--domain NAME] [--since YYYY-MM-DD] [--tag NAME] [--json]
+lib search "query" [--limit 8] [--domain NAME] [--since YYYY-MM-DD] [--tag NAME]
+                    [--added-by NAME] [--json]
 lib open doc:ID          # metadata
-lib ls [--domain NAME] [--tag NAME]   # documents, newest first, with source URLs
+lib ls [--domain NAME] [--tag NAME] [--added-by NAME]   # newest first, with source URLs
 lib read doc:ID          # full text
 lib read chunk:ID:N      # one chunk
 lib rm doc:ID            # delete document, text and original

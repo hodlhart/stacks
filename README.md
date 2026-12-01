@@ -122,7 +122,7 @@ are left alone.
 
 ## Three surfaces, one index
 
-Each operation is available three ways.
+Each operation is available from the CLI and the HTTP API. Most are MCP tools as well.
 
 | Task | CLI | HTTP | MCP tool |
 |---|---|---|---|
@@ -142,9 +142,10 @@ near-duplicate. `--source-url` is what keeps a citation reproducible months late
 it whenever the text came from the web; `ingest_text` requires it unless the caller passes
 `allow_no_source`.
 
-Every document records the token that added it; documents stored before attribution existed
-count as `unknown`. `lib ls --added-by my-agent` shows one agent's contribution, `lib search
---added-by my-agent` restricts a query to it, and `lib stats` counts contributors.
+Every document records who added it: the token name for an agent, `local:<user>` for the
+CLI. Documents stored before attribution existed count as `unknown`. `lib ls --added-by
+my-agent` shows one agent's contribution, `lib search --added-by my-agent` restricts a
+query to it, and `lib stats` counts contributors.
 
 Supported inputs: `.pdf`, `.md`, `.markdown`, `.txt`, `.html`, `.htm`, `.docx`. An ingest
 that yields no text (empty file, scanned PDF with no text layer) is rejected rather than

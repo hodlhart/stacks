@@ -22,10 +22,13 @@ SUPPORTED = TEXT_EXT | {".pdf", ".docx"}
 
 
 def _token():
+    env = os.environ.get("STACKS_TOKEN", "").strip()
+    if env:
+        return env
     try:
         return TOKEN_FILE.read_text().strip()
     except OSError:
-        print(f"lib: no token at {TOKEN_FILE}", file=sys.stderr)
+        print(f"lib: no token in STACKS_TOKEN or at {TOKEN_FILE}", file=sys.stderr)
         sys.exit(2)
 
 
@@ -51,7 +54,7 @@ def api(method, path, payload=None, params=None):
         print(f"lib: {msg}", file=sys.stderr)
         sys.exit(1)
     except urllib.error.URLError as exc:
-        print(f"lib: cannot reach {BASE} ({exc.reason}); is stacks-lib.service up?", file=sys.stderr)
+        print(f"lib: cannot reach {BASE} ({exc.reason}); is the server up?", file=sys.stderr)
         sys.exit(2)
 
 

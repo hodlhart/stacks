@@ -22,6 +22,7 @@ RUN useradd --system --uid 10001 --home-dir /var/lib/stacks \
  && chmod 755 /app/bin/lib /app/bin/lib-remote /app/bin/libserver.py /app/bin/stacks-token \
  && ln -s /app/bin/stacks-token /usr/local/bin/stacks-token \
  && ln -s /app/bin/lib /usr/local/bin/lib \
+ && ln -s /app/bin/lib-remote /usr/local/bin/lib-remote \
  && ln -s /app/bin/libserver.py /usr/local/bin/libserver
 
 USER stacks

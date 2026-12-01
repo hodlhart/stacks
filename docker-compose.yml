@@ -13,7 +13,7 @@ services:
     environment:
       # Host names the MCP endpoint will answer for. Add every name or address
       # clients use to reach this container, or the MCP transport replies 421.
-      STACKS_ALLOWED_HOSTS: "stacks.lan:8765,stacks.lan,localhost:8765,127.0.0.1:8765"
+      STACKS_ALLOWED_HOSTS: "${STACKS_ALLOWED_HOSTS:-stacks.lan:8765,stacks.lan,localhost:8765,127.0.0.1:8765}"
 
 volumes:
   stacks-data:

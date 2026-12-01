@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover - stdlib always present
 
 CHUNK_WORDS = 650
 OVERLAP_WORDS = 80
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 _root = Path(os.environ.get("LIBRARY_ROOT", Path.home() / "library"))
 

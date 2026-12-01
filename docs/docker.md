@@ -41,4 +41,7 @@ docker run -d --name stacks -p 8765:8765 \
   a host directory usually does not, so run `chown -R 10001:10001` on it first.
 - The image has no TLS. Publish it behind a reverse proxy if it leaves the host.
 - `docker compose exec stacks lib ...` runs the CLI against the same library the service
-  is serving, which is the quickest way to check data from inside.
+  is serving, which is the quickest way to check data from inside. `lib-remote` is on
+  `PATH` too and reads `STACKS_TOKEN`, so
+  `docker compose exec -e STACKS_TOKEN=<token> stacks lib-remote stats` goes through the
+  HTTP API instead.

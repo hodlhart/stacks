@@ -2,6 +2,14 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.3.2 (2026-12-01)
+
+- Docker: `lib-remote` is on `PATH` inside the image, matching the installer, and compose
+  reads `STACKS_ALLOWED_HOSTS` from the environment so a first run does not need the file
+  edited to reach `/mcp` by IP.
+- `lib-remote` reads its token from `STACKS_TOKEN` when set, as its help text already said;
+  before, it only read the token file.
+
 ## 0.3.1 (2026-12-01)
 
 - Delete audit lines carry `source_url`, and `/api/ingest` accepts `source_path`, so a

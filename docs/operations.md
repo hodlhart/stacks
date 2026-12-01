@@ -11,7 +11,7 @@ Security posture, backup and restore, and what lives on disk.
 - **The token file is 600** and owned by the service user. The server re-reads it per
   request, so revoking a token takes effect immediately.
 - **Deletes are permanent.** `lib rm` removes the original, the extracted text and the
-  sidecar. Back up `originals/` and `meta/` together — restoring originals alone loses
+  sidecar. Back up `originals/` and `meta/` together, because restoring originals alone loses
   every `source_url`.
 
 ## Backup and restore
@@ -31,7 +31,7 @@ sidecars restore provenance, so keep both.
 SQLite runs in WAL mode: reads are concurrent, writes are serialized. Many agents can
 search at once, but only one ingest or delete commits at a time. The write lock is held
 for the duration of a chunk insert, not the whole request, and a writer that cannot get it
-within five seconds gets `503 library is writing; retry shortly` — retry, do not treat it
+within five seconds gets `503 library is writing; retry shortly`; retry, do not treat it
 as a failure. Raising the busy timeout only replaces that answer with a longer wait.
 
 If you need higher write throughput than one ingest at a time, batch sources into one

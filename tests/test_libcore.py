@@ -4,6 +4,7 @@ Run with:  python3 -m unittest discover -s tests -v
 Only text inputs are used, so PyMuPDF is not required for this suite.
 """
 import json
+import re
 import sqlite3
 import sys
 import tempfile
@@ -246,8 +247,12 @@ class CoreTest(unittest.TestCase):
 
     def test_version_matches_the_changelog(self):
         changelog = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text()
-        top = next(line.split("—")[0].replace("##", "").strip()
-                   for line in changelog.splitlines() if line.startswith("## "))
+        top = ""
+        for line in changelog.splitlines():
+            match = re.match(r"##\s+(\d+\.\d+\.\d+)", line)
+            if match:
+                top = match.group(1)
+                break
         self.assertEqual(top, libcore.VERSION)
 
     def test_verify_clean_then_broken(self):

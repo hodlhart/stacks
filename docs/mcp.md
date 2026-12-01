@@ -13,10 +13,10 @@ sudo stacks-token add agent --scopes read,write
 
 It prints a 48-character token once. Give an agent that only reads a `--scopes read`
 token instead; it can search and read but not ingest or delete. Tokens are re-read on
-every request, so a new one works immediately — no restart.
+every request, so a new one works immediately without a restart.
 
 Give each agent its own token rather than sharing one. Nothing limits how many agents
-use the server at once — reads are concurrent, writes are serialized by SQLite — and the
+use the server at once: reads are concurrent, writes are serialized by SQLite, and the
 token name is stamped on every document that agent stores, so the library itself says who
 added what. `search` and `list_documents` take `added_by` to filter on it.
 
@@ -57,7 +57,7 @@ machine; a LAN name or address when it does not.
 
 Ask the client to list tools, then call `stats`. A correct answer looks like
 `{"documents": 25, "chunks": 87, ...}`. Some clients namespace tools as
-`<server>__<tool>` — `stacks__search`, `stacks__get_document` — and some use a
+`<server>__<tool>` (for example `stacks__search` or `stacks__get_document`), and some use a
 `mcp__<server>__<tool>` form. Either way, the tool names are the eight listed above.
 
 If the tools do not appear:
@@ -102,7 +102,7 @@ lib-remote search "renewal requirements" --limit 5 --json
 echo "note body" | lib-remote ingest --domain inbox --title "Note"
 ```
 
-`lib` is the local CLI — it reads the library directly, as the service user. `lib-remote`
+`lib` is the local CLI: it reads the library directly, as the service user. `lib-remote`
 speaks HTTP and needs no filesystem access to the library.
 
 ## 6. A read-only agent

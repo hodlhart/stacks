@@ -38,7 +38,7 @@ docker run -d --name stacks -p 8765:8765 \
   transport rejects unknown `Host` headers with 421; `localhost` alone is not enough if
   agents connect by hostname.
 - Bind mounts must be writable by uid 10001. Named volumes inherit the image's ownership;
-  a host directory usually does not — `chown -R 10001:10001` it first.
+  a host directory usually does not, so run `chown -R 10001:10001` on it first.
 - The image has no TLS. Publish it behind a reverse proxy if it leaves the host.
 - `docker compose exec stacks lib ...` runs the CLI against the same library the service
   is serving, which is the quickest way to check data from inside.

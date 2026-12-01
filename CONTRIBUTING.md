@@ -38,6 +38,6 @@ when there is one.
 
 ## Reporting bugs
 
-Include the Stacks version (`lib stats` shows the library, not the build — use the git
+Include the Stacks version (`lib stats` shows the library, not the build; use the git
 tag), the surface you used (CLI, REST, MCP), and the exact request or command. Never
 paste a token; rotate it with `stacks-token rotate <name>` if one leaked.

@@ -2,7 +2,7 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
-## 0.3.0 — 2026-12-01
+## 0.3.0 (2026-12-01)
 
 **Citation lifetime**
 
@@ -36,7 +36,7 @@ All notable changes to Stacks. Dates are ISO 8601.
   passes `allow_no_source=True`. Local file ingests are unaffected: they record
   `source_path`, and the HTTP ingest route still accepts files.
 
-## 0.2.2 — 2026-12-01
+## 0.2.2 (2026-12-01)
 
 **Core**
 
@@ -50,7 +50,7 @@ All notable changes to Stacks. Dates are ISO 8601.
   agent to call `list_domains` before choosing a domain for `ingest_text`, so filing reuses
   an existing name instead of inventing a near-duplicate.
 
-## 0.2.1 — 2026-12-01
+## 0.2.1 (2026-12-01)
 
 **Core**
 
@@ -69,7 +69,7 @@ All notable changes to Stacks. Dates are ISO 8601.
 - CLI `ls` and `search` accept `--added-by` and print the contributor; `ingest --added-by`
   names the contributor for a local ingest (remote ingests use the token).
 
-## 0.2.0 — 2026-11-30
+## 0.2.0 (2026-11-30)
 
 **Core**
 
@@ -97,7 +97,7 @@ All notable changes to Stacks. Dates are ISO 8601.
 - README split into `docs/` (MCP, API, configuration, operations, Docker).
 - README written as a product page: positioning, how it works, quick start, surfaces.
 
-## 0.1.0 — 2026-11-30
+## 0.1.0 (2026-11-30)
 
 First public release.
 
@@ -116,8 +116,8 @@ First public release.
 
 **Surfaces**
 
-- `lib` — local CLI.
-- `lib-remote` — same commands over HTTP, standard library only.
+- `lib`: local CLI.
+- `lib-remote`: same commands over HTTP, standard library only.
 - REST API with bearer tokens scoped `read` or `write`, plus `DELETE /api/doc/<id>`.
 - MCP server over Streamable HTTP with `search`, `get_document`, `get_chunk`,
   `diff_document`, `stats`, `list_documents` and `ingest_text`.

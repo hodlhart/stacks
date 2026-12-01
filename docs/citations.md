@@ -33,5 +33,12 @@ Quote from the stored text, not from memory, and name the document and page:
 > Schedule P, p.2 (`doc:0099a5f9beff`)
 
 For PDFs the chunk carries `pages`; for web and text sources it is `null`. If `fetched_at`
-is old for a fast-moving source, say so — the citation is a record of what was fetched,
+is old for a fast-moving source, say so: the citation is a record of what was fetched,
 not a claim about the world today.
+
+## After a rebuild
+
+`index/library.db` can be rebuilt from `originals/` and `meta/`. The alias table lives in
+that database, so run `lib reindex-aliases` afterwards. It rebuilds the old to new mapping
+from the `replaces` field in each sidecar. Tombstones survive a rebuild because they are
+files in `meta/`.

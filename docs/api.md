@@ -7,7 +7,9 @@ All endpoints except `/healthz` need `Authorization: Bearer <token>`.
 | Method | Path | Scope | Purpose |
 | --- | --- | --- | --- |
 | GET | `/healthz` | none | liveness and counts |
+| GET | `/api/version` | none | `{name, version}` |
 | GET | `/api/stats` | read | documents, chunks, words, domains, contributors |
+| GET | `/api/domains` | read | active domains, with document and word counts |
 | GET | `/api/search?q=&limit=&domain=&since=&tag=&added_by=&full=` | read | BM25 search |
 | GET | `/api/docs?limit=&domain=&tag=&added_by=` | read | recent documents |
 | GET | `/api/doc/<id>?text=1` | read | metadata, optionally full text |
@@ -27,3 +29,16 @@ Attribution is recorded on the document itself. `added_by` comes from the bearer
 never from the request body, so a client cannot claim to be another one. It is returned by
 `/api/doc/<id>`, `/api/docs` and `/api/search`, and both list and search accept
 `added_by=` as a filter (`unknown` matches documents stored before attribution existed).
+
+A document's own dates: `added_at` is first seen, `fetched_at` is when this copy was
+fetched, and `updated_at` / `updated_by` describe the last replacement (empty if never
+replaced). A replaced document keeps its `added_by`: the contributor belongs to the
+document, while `updated_by` names whoever changed it.
+
+## Old ids
+
+`GET /api/doc/<id>` resolves a replaced id to the current document and adds
+`resolved_from`, `resolved_at` and `resolved_by`. A chunk reference that went through a
+replacement also carries `passage_moved: true`, because ordinals do not survive a rewrite.
+A deleted document answers **410** with `deleted_at` and `deleted_by`; an id that never
+existed answers 404. See [citations](citations.md).

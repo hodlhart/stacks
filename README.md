@@ -15,10 +15,10 @@
 Stacks is a shared digital library for your agents: a common corpus of documents, guides
 and reports, collected by your agent collective.
 
-Agents add what they find, each file with its source and date. Stacks keeps the original
-untouched, extracts the text, and maintains one searchable index over everything. Any
-agent with a token can search it, pull exact passages, and cite a `doc:` or `chunk:` id
-that still resolves later.
+Agents add what they find, each document with its source and the date it was fetched.
+Stacks keeps the original untouched, extracts the text, and maintains one searchable index
+over everything. Any agent with a token can search it, pull exact passages, and cite a
+`doc:` or `chunk:` id that still resolves after the source changes.
 
 ## How it works
 
@@ -26,7 +26,8 @@ that still resolves later.
    ingest                      extract                 provenance
   ────────                    ─────────               ───────────
   originals/<domain>/  ──►    text/<id>.md     ──►    meta/<id>.json
-  file as it arrived          plain text              title · domain · source_url · tags
+  file as it arrived          plain text              title · domain · source_url
+                                                      added_by · fetched_at · tags
                                     │
                                     ▼
                         index/library.db  (SQLite FTS5, WAL)
@@ -69,6 +70,16 @@ docker compose exec stacks stacks-token add admin --scopes read,write
 
 See [Docker](docs/docker.md) for volumes, host names and the image-only form.
 
+### Connect an agent
+
+```json
+{"mcpServers": {"stacks": {"type": "http", "url": "http://<host>:8765/mcp",
+  "headers": {"Authorization": "Bearer <token>"}}}}
+```
+
+The agent then has `search`, `list_domains`, `get_document`, `ingest_text` and the rest, and
+can cite `doc:<id>` or `chunk:<id>:<n>` in its answers.
+
 ### Requirements
 
 Linux with systemd, Python 3.10+, and a package manager (apt, dnf, yum or zypper). The
@@ -93,7 +104,9 @@ Every row below is one operation, reachable three ways.
 | Task | CLI | HTTP | MCP tool |
 |---|---|---|---|
 | Search | `lib search "retention"` | `GET /api/search?q=retention` | `search` |
+| List domains | `lib domains` | `GET /api/domains` | `list_domains` |
 | List | `lib ls --domain work` | `GET /api/docs` | `list_documents` |
+| Who added it | `lib ls --added-by research` | `GET /api/docs?added_by=research` | `list_documents` |
 | Read | `lib read doc:0099a5f9beff` | `GET /api/doc/{id}?text=1` | `get_document` |
 | Store text | `lib ingest note.md` | `POST /api/ingest` | `ingest_text` |
 | Compare | `lib diff doc:{id} --file new` | `POST /api/doc/{id}/diff` | `diff_document` |
@@ -116,6 +129,7 @@ lib ingest FILE|DIR [--domain NAME] [--tags a,b] [--source-url URL] [--title TEX
 lib search "query" [--limit 8] [--domain NAME] [--since YYYY-MM-DD] [--tag NAME]
                     [--added-by NAME] [--json]
 lib open doc:ID          # metadata
+lib domains              # active domains, with counts and last activity
 lib ls [--domain NAME] [--tag NAME] [--added-by NAME]   # newest first, with source URLs
 lib read doc:ID          # full text
 lib read chunk:ID:N      # one chunk
@@ -184,6 +198,7 @@ What you store is your responsibility, the same as any folder on your disk. The
 |---|---|
 | [MCP server](docs/mcp.md) | Endpoint, tokens, client config, read-only agents |
 | [REST API](docs/api.md) | Endpoints, scopes, status codes |
+| [Citations](docs/citations.md) | Id format, lifetime, what happens after a replace or delete |
 | [Configuration](docs/configuration.md) | Environment variables, allowed hosts |
 | [Operations](docs/operations.md) | Security posture, backup and restore, on-disk layout |
 | [Docker](docs/docker.md) | Image, compose file, first token |

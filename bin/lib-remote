@@ -175,6 +175,18 @@ def cmd_ls(a):
         print(f"{len(rows)} document(s)")
 
 
+def cmd_domains(a):
+    rows = api("GET", "/api/domains")["domains"]
+    if a.json:
+        print(json.dumps(rows, indent=1))
+        return
+    for r in rows:
+        last = (r.get("last_added") or "")[:10]
+        print(f"{r['name']:16s} {r['documents']:4d} docs  "
+              f"{r['words']:8,d} words  last {last}")
+    print(f"{len(rows)} domain(s)")
+
+
 def cmd_verify(a):
     res = api("GET", "/api/verify")
     if a.json:
@@ -233,7 +245,18 @@ def cmd_diff(a):
         sys.exit(1)
 
 
+def server_version():
+    try:
+        with urllib.request.urlopen(BASE + "/api/version", timeout=3) as resp:
+            return json.load(resp).get("version") or "unknown"
+    except Exception:  # noqa: BLE001 - a version check must never fail hard
+        return "unknown"
+
+
 def main():
+    if "--version" in sys.argv:
+        print(f"stacks {server_version()}")
+        return
     ap = argparse.ArgumentParser(prog="lib", description="agent-friendly document library")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -298,6 +321,10 @@ def main():
     p = sub.add_parser("verify", help="check the index against the files on disk")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("domains", help="active domains, with document counts")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_domains)
 
     p = sub.add_parser("stats", help="library size")
     p.add_argument("--json", action="store_true")

@@ -1,4 +1,4 @@
-"""Core behaviour tests: ingest, search, read, delete, domains, dedupe.
+"""Core behavior tests: ingest, search, read, delete, domains, dedupe.
 
 Run with:  python3 -m unittest discover -s tests -v
 Only text inputs are used, so PyMuPDF is not required for this suite.
@@ -142,7 +142,11 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(meta["title"], "Orchard notes")
         self.assertEqual(meta["domain"], "garden")
         self.assertEqual(meta["source_url"], "https://example.com/x")
-        self.assertIsNone(libcore.open_doc(res["id"]))
+        # The old id keeps resolving instead of going dark.
+        old = libcore.open_doc(res["id"])
+        self.assertIsNotNone(old)
+        self.assertEqual(old["doc_id"], f"doc:{out['id']}")
+        self.assertEqual(old["resolved_from"], f"doc:{res['id']}")
         self.assertEqual(libcore.stats()["documents"], 1)
 
     def test_replace_missing_document(self):
@@ -166,6 +170,85 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(len(libcore.search("shared", tag="fruit")), 1)
         self.assertEqual(len(libcore.list_docs(tag="fruit")), 1)
         self.assertEqual(len(libcore.list_docs(tag="nope")), 0)
+
+    def test_domains_lists_only_active_domains(self):
+        a = self.write("a.md", "orchard frost notes\n")
+        b = self.write("b.md", "orchard pruning notes\n")
+        c = self.write("c.md", "unrelated inbox note\n")
+        libcore.ingest(str(a), domain="garden")
+        libcore.ingest(str(b), domain="garden")
+        libcore.ingest(str(c))
+        rows = libcore.domains()
+        self.assertEqual([r["name"] for r in rows], ["garden", "inbox"])
+        self.assertEqual(rows[0]["documents"], 2)
+        self.assertGreater(rows[0]["words"], 0)
+        self.assertTrue(rows[0]["last_added"])
+        inbox = libcore.list_docs(domain="inbox")[0]["doc_id"]
+        libcore.delete_doc(inbox)
+        self.assertEqual([r["name"] for r in libcore.domains()], ["garden"])
+
+    def test_replace_preserves_first_seen_and_attribution(self):
+        first = self.write("first.md", "old body about quinces\n")
+        res = libcore.ingest(str(first), domain="garden", added_by="research",
+                             source_url="https://example.com/q")
+        before = libcore.open_doc(res["id"])
+        second = self.write("second.md", "new body about quinces and rot\n")
+        out = libcore.ingest(str(second), replace=res["id"], added_by="archivist")
+        meta = libcore.open_doc(out["id"])
+        self.assertEqual(meta["added_at"], before["added_at"])
+        self.assertEqual(meta["added_by"], "research")
+        self.assertEqual(meta["updated_by"], "archivist")
+        self.assertTrue(meta["updated_at"])
+
+    def test_deleted_document_leaves_a_tombstone(self):
+        path = self.write("gone.md", "temporary document\n")
+        res = libcore.ingest(str(path), domain="garden", added_by="research")
+        libcore.delete_doc(res["id"], actor="archivist")
+        self.assertIsNone(libcore.open_doc(res["id"]))
+        gone = libcore.tombstone(res["id"])
+        self.assertIsNotNone(gone)
+        self.assertEqual(gone["deleted_by"], "archivist")
+        self.assertTrue(gone["deleted_at"])
+        self.assertTrue(libcore.verify()["ok"])  # the tombstone is not an orphan
+
+    def test_old_chunk_ref_resolves_and_says_the_passage_moved(self):
+        first = self.write("c1.md", "# Heading\n\nold paragraph about medlars\n")
+        res = libcore.ingest(str(first), domain="garden")
+        second = self.write("c2.md", "# Heading\n\nnew paragraph about medlars\n")
+        out = libcore.ingest(str(second), replace=res["id"])
+        chunk = libcore.read_chunk(f"chunk:{res['id']}:000", full=True)
+        self.assertEqual(chunk["doc_id"], f"doc:{out['id']}")
+        self.assertTrue(chunk["passage_moved"])
+        self.assertIn("new paragraph", chunk["text"])
+
+    def test_reindex_aliases_rebuilds_from_sidecars(self):
+        first = self.write("r1.md", "first revision\n")
+        res = libcore.ingest(str(first), domain="garden")
+        second = self.write("r2.md", "second revision\n")
+        out = libcore.ingest(str(second), replace=res["id"])
+        db = libcore.connect()
+        db.execute("delete from doc_alias")
+        db.commit()
+        db.close()
+        self.assertIsNone(libcore.open_doc(res["id"]))
+        self.assertEqual(libcore.reindex_aliases()["aliases"], 1)
+        again = libcore.open_doc(res["id"])
+        self.assertEqual(again["doc_id"], f"doc:{out['id']}")
+
+    def test_verify_reports_provenance_without_failing(self):
+        res = libcore.ingest_bytes(b"legacy body without source\n", "legacy.md",
+                                   domain="garden", added_by="")
+        self.assertEqual(res["status"], "ok")
+        out = libcore.verify()
+        self.assertEqual(out["provenance"]["missing_source"], 1)
+        self.assertEqual(out["provenance"]["unknown_contributor"], 1)
+        self.assertTrue(out["ok"])
+
+    def test_version_matches_the_changelog(self):
+        changelog = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text()
+        top = next(line.split("—")[0].replace("##", "").strip()
+                   for line in changelog.splitlines() if line.startswith("## "))
+        self.assertEqual(top, libcore.VERSION)
 
     def test_verify_clean_then_broken(self):
         p = self.write("v.md", "verify body\n")

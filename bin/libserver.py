@@ -9,6 +9,8 @@ import hmac
 import json
 import os
 import socket
+import sqlite3
+import urllib.parse
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -83,6 +85,10 @@ async def healthz(request):
         return JSONResponse({"status": "error", "detail": str(exc)}, status_code=500)
 
 
+async def api_version(request):
+    return JSONResponse({"name": "stacks", "version": libcore.VERSION})
+
+
 async def api_stats(request):
     who, err = _require(request)
     if err:
@@ -114,6 +120,15 @@ async def api_search(request):
     return JSONResponse({"query": q, "hits": hits})
 
 
+async def api_domains(request):
+    """Active domains with counts, for callers deciding where to file a document."""
+    who, err = _require(request)
+    if err:
+        return err
+    rows = libcore.domains()
+    return JSONResponse({"domains": rows, "count": len(rows)})
+
+
 async def api_docs(request):
     who, err = _require(request)
     if err:
@@ -136,6 +151,9 @@ async def api_doc(request):
     ref = request.path_params["doc_id"]
     meta = libcore.open_doc(ref)
     if not meta:
+        gone = libcore.tombstone(ref)
+        if gone:
+            return JSONResponse({"error": "deleted", **gone}, status_code=410)
         return _deny(404, "no such document")
     if request.query_params.get("text") in ("1", "true", "yes"):
         body = libcore.read_chunk(ref, full=True)
@@ -154,6 +172,9 @@ async def api_chunk(request):
         return _deny(400, "ord must be an integer")
     body = libcore.read_chunk(f"chunk:{doc_id}:{ord_}", full=True)
     if not body:
+        gone = libcore.tombstone(doc_id)
+        if gone:
+            return JSONResponse({"error": "deleted", **gone}, status_code=410)
         return _deny(404, "no such chunk")
     return JSONResponse(body)
 
@@ -162,7 +183,7 @@ async def api_delete_doc(request):
     who, err = _require(request, "write")
     if err:
         return err
-    res = libcore.delete_doc(request.path_params["doc_id"])
+    res = libcore.delete_doc(request.path_params["doc_id"], actor=who or "")
     if res.get("status") == "missing":
         return _deny(404, "no such document")
     _audit({
@@ -199,18 +220,24 @@ async def api_ingest(request):
     else:
         return _deny(400, "content or content_b64 is required")
 
-    result = libcore.ingest_bytes(
-        data,
-        filename,
-        domain=payload.get("domain") or "inbox",
-        tags=payload.get("tags") or [],
-        source_url=payload.get("source_url") or "",
-        title=payload.get("title") or "",
-        source_path=f"api:{who}",
-        replace=payload.get("replace") or None,
-        dry_run=bool(payload.get("dry_run")),
-        added_by=who,
-    )
+    try:
+        result = libcore.ingest_bytes(
+            data,
+            filename,
+            domain=payload.get("domain") or "inbox",
+            tags=payload.get("tags") or [],
+            source_url=payload.get("source_url") or "",
+            title=payload.get("title") or "",
+            source_path=f"api:{who}",
+            replace=payload.get("replace") or None,
+            dry_run=bool(payload.get("dry_run")),
+            added_by=who or "",
+        )
+    except sqlite3.OperationalError as exc:
+        # SQLite serializes writers. Saying so beats a 500 or a 30-second hang.
+        if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+            return _deny(503, "library is writing; retry shortly")
+        raise
     if not result:
         return _deny(422, "no extractable text: empty file, scanned PDF, or unsupported type")
     if result.get("status") == "error":
@@ -285,12 +312,14 @@ async def api_diff(request):
 # ------------------------------------------------------------------- MCP
 mcp = MCPServer(
     name="stacks",
+    version=libcore.VERSION,
     instructions=(
         "Stacks is a document library: originals, extracted text and a BM25 index over chunks. "
         "Search before answering from memory. Use search() to find chunks, get_chunk() or "
         "get_document() for exact wording, and cite chunk:<doc>:<ord> or doc:<doc>. "
         "When you rely on a source, ingest_text() it with its source_url so the citation stays "
-        "reproducible."
+        "reproducible. Before choosing a domain for ingest_text(), call list_domains() and "
+        "reuse an existing one."
     ),
 )
 
@@ -376,6 +405,17 @@ def stats() -> dict:
 
 
 @mcp.tool()
+def list_domains() -> dict:
+    """Active domains in the library, with how many documents each holds.
+
+    Call this before filing a document so you reuse an existing domain instead of
+    inventing a near-duplicate. A domain only appears here if it contains a document.
+    """
+    rows = libcore.domains()
+    return {"domains": rows, "count": len(rows)}
+
+
+@mcp.tool()
 def list_documents(domain: str | None = None, limit: int = 50,
                    added_by: str | None = None) -> dict:
     """Most recently added documents, optionally filtered by domain or contributor."""
@@ -386,17 +426,29 @@ def list_documents(domain: str | None = None, limit: int = 50,
 @mcp.tool()
 def ingest_text(content: str, title: str, domain: str = "inbox",
                 source_url: str = "", tags: list[str] | None = None,
-                replace_doc: str | None = None) -> dict:
+                replace_doc: str | None = None,
+                allow_no_source: bool = False) -> dict:
     """Store a text or markdown document. Idempotent: identical bytes return status=duplicate.
 
-    The document is attributed to the token that called this tool. Pass source_url
-    whenever the text came from the web; it is what makes the citation reproducible
-    later. Pass replace_doc with a document id to replace it in one step: the new copy
+    The document is attributed to the token that called this tool. `source_url` is
+    required: it is what makes the citation reproducible later. Pass
+    allow_no_source=True only for material that genuinely has no source (internal
+    notes, drafts); the scheme must be http, https, internal or file.
+    Pass replace_doc with a document id to replace it in one step: the new copy
     inherits its title, domain and source_url, and the old one is removed only after
     the new one is stored. Use diff_document first to see what changed.
     """
     if not content or not content.strip():
         return {"error": "content is empty"}
+    if not source_url:
+        if not allow_no_source:
+            return {"error": "source_url is required; pass allow_no_source=True only when "
+                             "the material has no source that can be linked"}
+    else:
+        scheme = urllib.parse.urlparse(source_url).scheme.lower()
+        if scheme not in ("http", "https", "internal", "file"):
+            return {"error": f"source_url scheme must be http, https, internal or file "
+                             f"(got {scheme or 'none'})"}
     filename = f"{libcore.slug(title or 'note')}.md"
     result = libcore.ingest_bytes(
         content.encode(),
@@ -500,7 +552,9 @@ class MCPAuthMiddleware:
 app = Starlette(
     routes=[
         Route("/healthz", healthz),
+        Route("/api/version", api_version),
         Route("/api/stats", api_stats),
+        Route("/api/domains", api_domains),
         Route("/api/search", api_search),
         Route("/api/docs", api_docs),
         Route("/api/verify", api_verify),

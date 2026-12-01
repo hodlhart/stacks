@@ -6,7 +6,7 @@ standard library first, one core, three thin surfaces.
 ## Before you open a pull request
 
 ```bash
-python3 -m unittest discover -s tests -v    # core behaviour
+python3 -m unittest discover -s tests -v    # core behavior
 bash -n install.sh tests/smoke.sh           # shell syntax
 python3 -m py_compile bin/*.py bin/lib bin/lib-remote bin/stacks-token
 ```
@@ -28,7 +28,7 @@ STACKS_URL=http://127.0.0.1:8765 STACKS_TOKEN_FILE=~/.stacks-token ./tests/smoke
   `LIBRARY_ROOT`. If you need a new setting, read it from the environment with a safe
   default.
 - **Keep `lib-remote` dependency-free.** It must run on a bare Python 3 install.
-- **Tests for behaviour, not coverage.** A test that proves a document survives ingest,
+- **Tests for behavior, not coverage.** A test that proves a document survives ingest,
   search and delete is worth more than ten that assert a function exists.
 
 ## Commit messages

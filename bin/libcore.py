@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover - stdlib always present
 
 CHUNK_WORDS = 650
 OVERLAP_WORDS = 80
+VERSION = "0.3.0"
 
 _root = Path(os.environ.get("LIBRARY_ROOT", Path.home() / "library"))
 
@@ -190,10 +191,13 @@ def connect():
     create table if not exists docs(
       id text primary key, path text, title text, domain text, kind text,
       source_url text, fetched_at text, added_at text, pages int, words int,
-      size int, sha256 text, tags text, added_by text);
+      size int, sha256 text, tags text, added_by text, updated_at text, updated_by text);
     create table if not exists chunks(
       id integer primary key autoincrement, doc_id text, ord int,
       heading text, text text, page_from int, page_to int);
+    -- old ids keep resolving after a replace; derivable from each sidecar's "replaces"
+    create table if not exists doc_alias(
+      old_id text primary key, new_id text not null, at text, by text);
     create virtual table if not exists chunks_fts using fts5(
       heading, text, content='chunks', content_rowid='id',
       tokenize="unicode61 remove_diacritics 2");
@@ -201,8 +205,10 @@ def connect():
     """)
     # Added after the first release. CREATE TABLE IF NOT EXISTS never adds a
     # column to an existing database, so migrate on every connect.
-    if "added_by" not in {row[1] for row in db.execute("pragma table_info(docs)")}:
-        db.execute("alter table docs add column added_by text")
+    columns = {row[1] for row in db.execute("pragma table_info(docs)")}
+    for column in ("added_by", "updated_at", "updated_by"):
+        if column not in columns:
+            db.execute(f"alter table docs add column {column} text")
     return db
 
 
@@ -226,6 +232,7 @@ def _previous_meta(doc_id, sha):
 def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="",
                  source_path="", replace=None, dry_run=False, added_by=""):
     """Store one document from memory. Returns the same dict shape as ingest()."""
+    caller = added_by
     ext = Path(filename).suffix.lower()
     if ext not in EXTRACTORS:
         return None
@@ -299,12 +306,20 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
         tags = list(tags) or list(prev.get("tags", []))
     title = title or Path(filename).stem.replace("_", " ").strip()
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    fetched_at = (prev or {}).get("fetched_at") or now
-    added_at = (prev or {}).get("added_at") or now
-    # Attribution: who ingested this copy. A rebuild from stored originals keeps
-    # the original contributor rather than crediting whoever ran the rebuild, and
-    # a sidecar that predates attribution can still be filled in by the caller.
-    added_by = (prev or {}).get("added_by") or added_by
+    if target:
+        # A replacement is a new copy of an existing document: first-seen and the
+        # original contributor belong to the document, not to whoever replaced it.
+        fetched_at = now
+        added_at = target.get("added_at") or now
+        added_by = target.get("added_by") or caller
+        updated_at, updated_by = now, caller
+    else:
+        # A rebuild from stored originals keeps the provenance it already had.
+        fetched_at = (prev or {}).get("fetched_at") or now
+        added_at = (prev or {}).get("added_at") or now
+        added_by = (prev or {}).get("added_by") or caller
+        updated_at = (prev or {}).get("updated_at") or ""
+        updated_by = (prev or {}).get("updated_by") or ""
 
     if dry_run:
         db.close()
@@ -331,7 +346,7 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
     (meta_dir() / f"{doc_id}.json").write_text(json.dumps({
         "id": doc_id, "title": title, "domain": domain, "kind": ext.lstrip("."),
         "source_url": source_url, "fetched_at": fetched_at, "added_at": added_at,
-        "added_by": added_by,
+        "added_by": added_by, "updated_at": updated_at, "updated_by": updated_by,
         "sha256": sha, "size": len(data), "words": words, "pages": pages,
         "tags": list(tags), "original": str(dest.relative_to(_root)),
         "source_path": source_path or (prev or {}).get("source_path", ""),
@@ -339,21 +354,28 @@ def ingest_bytes(data, filename, domain="inbox", tags=(), source_url="", title="
     }, indent=1))
 
     db.execute("insert into docs(id,path,title,domain,kind,source_url,fetched_at,"
-               "added_at,pages,words,size,sha256,tags,added_by)"
-               " values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+               "added_at,pages,words,size,sha256,tags,added_by,updated_at,updated_by)"
+               " values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
         doc_id, str(dest.relative_to(_root)), title, domain, ext.lstrip("."),
         source_url, fetched_at, added_at, pages, words, len(data), sha,
-        ",".join(tags), added_by))
+        ",".join(tags), added_by, updated_at, updated_by))
     for i, c in enumerate(chunks):
         db.execute("insert into chunks(doc_id,ord,heading,text,page_from,page_to)"
                    " values(?,?,?,?,?,?)",
                    (doc_id, i, c["heading"], c["text"], c["page_from"], c["page_to"]))
     db.execute("insert into chunks_fts(rowid,heading,text) select id,heading,text"
                " from chunks where doc_id=?", (doc_id,))
+    if target:
+        # Same transaction as the insert: a crash can never leave an old id with
+        # nowhere to resolve to.
+        db.execute("insert into doc_alias(old_id,new_id,at,by) values(?,?,?,?)"
+                   " on conflict(old_id) do update set new_id=excluded.new_id,"
+                   " at=excluded.at, by=excluded.by",
+                   (target["doc_id"].split(":")[1], doc_id, now, caller))
     db.commit()
     db.close()
     if target:
-        delete_doc(target["doc_id"])
+        delete_doc(target["doc_id"], actor=caller, tombstone=False)
     return {"id": doc_id, "title": title, "chunks": len(chunks), "words": words,
             "status": "ok", "replaced": target["doc_id"] if target else None,
             "added_by": added_by}
@@ -439,23 +461,73 @@ def stats():
         "select coalesce(nullif(added_by,''),'unknown') as who, count(*) from docs"
         " group by who order by 2 desc").fetchall()
     db.close()
-    return {"documents": docs[0], "words": docs[1], "bytes": docs[2],
+    return {"version": VERSION, "documents": docs[0], "words": docs[1], "bytes": docs[2],
             "chunks": chunks, "domains": dict(doms), "contributors": dict(contributors),
             "root": str(_root)}
+
+
+def domains():
+    """Active domains, largest first. A domain exists only if a document does."""
+    db = connect()
+    rows = db.execute(
+        "select coalesce(nullif(domain,''),'inbox') as name, count(*) as documents,"
+        " coalesce(sum(words),0) as words, max(added_at) as last_added"
+        " from docs group by name order by documents desc, name asc").fetchall()
+    db.close()
+    return [{"name": r[0], "documents": r[1], "words": r[2], "last_added": r[3]}
+            for r in rows]
+
+
+def _resolve(db, doc_id, limit=10):
+    """Follow replacement aliases to the current document.
+
+    Returns (doc_id, resolved_from, at, by). `resolved_from` is empty when the id
+    was already current. The hop limit and the seen set make a cycle harmless.
+    """
+    start = doc_id
+    seen = {doc_id}
+    at = by = ""
+    for _ in range(limit):
+        row = db.execute("select new_id, at, by from doc_alias where old_id=?",
+                         (doc_id,)).fetchone()
+        if not row or row[0] in seen:
+            break
+        doc_id = row[0]
+        seen.add(doc_id)
+        at, by = row[1], row[2]
+    return doc_id, (start if doc_id != start else ""), at, by
+
+
+def tombstone(ref):
+    """What is known about a deleted document, or None if it was never stored."""
+    doc_id = ref.split(":")[1] if ref.startswith("doc:") else ref
+    path = meta_dir() / f"{doc_id}.gone.json"
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def open_doc(ref):
     doc_id = ref.split(":")[1] if ref.startswith("doc:") else ref
     db = connect()
+    doc_id, resolved_from, resolved_at, resolved_by = _resolve(db, doc_id)
     row = db.execute("select id,title,domain,kind,source_url,fetched_at,pages,words,path,"
-                     "added_by from docs where id=?", (doc_id,)).fetchone()
+                     "added_by,added_at,updated_at,updated_by from docs where id=?",
+                     (doc_id,)).fetchone()
     db.close()
     if not row:
         return None
-    return {"doc_id": f"doc:{row[0]}", "title": row[1], "domain": row[2], "kind": row[3],
-            "source_url": row[4], "fetched_at": row[5], "pages": row[6], "words": row[7],
-            "added_by": row[9] or None,
-            "original": str(_root / row[8]), "text_file": str(text_dir() / f"{row[0]}.md")}
+    out = {"doc_id": f"doc:{row[0]}", "title": row[1], "domain": row[2], "kind": row[3],
+           "source_url": row[4], "fetched_at": row[5], "pages": row[6], "words": row[7],
+           "added_by": row[9] or None, "added_at": row[10], "updated_at": row[11] or None,
+           "updated_by": row[12] or None,
+           "original": str(_root / row[8]), "text_file": str(text_dir() / f"{row[0]}.md")}
+    if resolved_from:
+        out["resolved_from"] = f"doc:{resolved_from}"
+        out["resolved_at"] = resolved_at
+        out["resolved_by"] = resolved_by
+    return out
 
 
 def read_chunk(ref, full=False):
@@ -467,6 +539,7 @@ def read_chunk(ref, full=False):
         parts = ref.replace("chunk:", "").split(":")
     doc_id = parts[0]
     db = connect()
+    doc_id, resolved_from, resolved_at, resolved_by = _resolve(db, doc_id)
     if len(parts) > 1:
         row = db.execute("select heading,text,page_from,page_to from chunks"
                          " where doc_id=? and ord=?", (doc_id, int(parts[1]))).fetchone()
@@ -474,15 +547,25 @@ def read_chunk(ref, full=False):
         if not row:
             return None
         text = row[1] if full else textwrap.shorten(row[1], 1500, placeholder=" ...")
-        return {"doc_id": f"doc:{doc_id}", "heading": row[0], "pages": row[2],
-                "text": text}
+        out = {"doc_id": f"doc:{doc_id}", "heading": row[0], "pages": row[2], "text": text}
+        if resolved_from:
+            # Ordinals do not survive a rewrite; say so rather than passing off a
+            # different paragraph as the one the caller asked for.
+            out.update({"resolved_from": f"doc:{resolved_from}",
+                        "resolved_at": resolved_at, "resolved_by": resolved_by,
+                        "passage_moved": True})
+        return out
     rows = db.execute("select ord,heading,text from chunks where doc_id=? order by ord",
                       (doc_id,)).fetchall()
     db.close()
     if not rows:
         return None
-    return {"doc_id": f"doc:{doc_id}",
-            "text": "\n\n".join(f"## {h}\n\n{t}" if h else t for _, h, t in rows)}
+    out = {"doc_id": f"doc:{doc_id}",
+           "text": "\n\n".join(f"## {h}\n\n{t}" if h else t for _, h, t in rows)}
+    if resolved_from:
+        out.update({"resolved_from": f"doc:{resolved_from}",
+                    "resolved_at": resolved_at, "resolved_by": resolved_by})
+    return out
 
 
 def _raw_text(path):
@@ -563,11 +646,16 @@ def diff_bytes(ref, data, filename, **kwargs):
     return diff_doc(ref, text, **kwargs)
 
 
-def delete_doc(ref):
-    """Remove one document: index rows, sidecar, extracted text and original."""
+def delete_doc(ref, actor="", tombstone=True):
+    """Remove one document: index rows, sidecar, extracted text and original.
+
+    A tombstone (`meta/<id>.gone.json`) records who deleted it and when, so a
+    citation that no longer resolves can still say what happened to it.
+    """
     doc_id = ref.split(":")[1] if ref.startswith("doc:") else ref
     db = connect()
-    row = db.execute("select path from docs where id=?", (doc_id,)).fetchone()
+    row = db.execute("select path,title,domain,source_url,added_at,added_by"
+                     " from docs where id=?", (doc_id,)).fetchone()
     if not row:
         db.close()
         return {"doc_id": f"doc:{doc_id}", "status": "missing"}
@@ -579,6 +667,13 @@ def delete_doc(ref):
     db.execute("delete from docs where id=?", (doc_id,))
     db.commit()
     db.close()
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if tombstone:
+        (meta_dir() / f"{doc_id}.gone.json").write_text(json.dumps({
+            "id": doc_id, "title": row[1], "domain": row[2], "source_url": row[3],
+            "added_at": row[4], "added_by": row[5] or "",
+            "deleted_at": now, "deleted_by": actor or "",
+        }, indent=1))
     removed, missing = [], []
     for p in (original, text_dir() / f"{doc_id}.md", meta_dir() / f"{doc_id}.json"):
         try:
@@ -589,6 +684,7 @@ def delete_doc(ref):
         except OSError as exc:
             missing.append(f"{p}: {exc}")
     return {"doc_id": f"doc:{doc_id}", "status": "deleted",
+            "deleted_at": now if tombstone else None, "deleted_by": actor or None,
             "removed": removed, "missing": missing}
 
 
@@ -616,6 +712,37 @@ def list_docs(domain=None, limit=500, offset=0, tag=None, added_by=None):
              "source_url": r[7], "added_by": r[8] or None} for r in rows]
 
 
+def reindex_aliases():
+    """Rebuild doc_alias from the `replaces` field already stored in each sidecar.
+
+    Aliases are derived data, so a rebuilt database (or one imported from files)
+    can recover every old -> new mapping without touching the documents.
+    """
+    db = connect()
+    known = {r[0] for r in db.execute("select id from docs")}
+    written = 0
+    for p in sorted(meta_dir().glob("*.json")):
+        if p.name.endswith(".gone.json"):
+            continue
+        try:
+            meta = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        new_id = meta.get("id") or ""
+        old_id = (meta.get("replaces") or "").replace("doc:", "")
+        if not new_id or not old_id or new_id not in known:
+            continue
+        db.execute("insert into doc_alias(old_id,new_id,at,by) values(?,?,?,?)"
+                   " on conflict(old_id) do update set new_id=excluded.new_id,"
+                   " at=excluded.at, by=excluded.by",
+                   (old_id, new_id, meta.get("updated_at") or meta.get("added_at") or "",
+                    meta.get("updated_by") or meta.get("added_by") or ""))
+        written += 1
+    db.commit()
+    db.close()
+    return {"aliases": written}
+
+
 def verify():
     """Check the search index and the stored files against each other.
 
@@ -631,6 +758,12 @@ def verify():
     except sqlite3.DatabaseError as exc:
         fts = f"failed: {exc}"
     rows = db.execute("select id, path, sha256 from docs").fetchall()
+    # Provenance is reported, not enforced: an old document without a source is
+    # still a valid document, but the count should not be able to hide.
+    no_source = [r[0] for r in db.execute(
+        "select id from docs where coalesce(source_url,'')=''").fetchall()]
+    unknown = [r[0] for r in db.execute(
+        "select id from docs where coalesce(added_by,'')=''").fetchall()]
     db.close()
 
     known = set()
@@ -644,10 +777,13 @@ def verify():
         elif hashlib.sha256(original.read_bytes()).hexdigest() != sha:
             problems["hash_mismatch"].append(doc_id)
 
-    seen = ({p.stem for p in meta_dir().glob("*.json")}
+    seen = ({p.stem for p in meta_dir().glob("*.json") if not p.name.endswith(".gone.json")}
             | {p.stem for p in text_dir().glob("*.md")})
     problems["orphan_files"] = sorted(seen - known)
     counts = {key: len(value) for key, value in problems.items()}
     return {"fts": fts, "documents": len(rows), "counts": counts,
             "problems": {key: value[:20] for key, value in problems.items()},
+            "provenance": {"missing_source": len(no_source),
+                           "unknown_contributor": len(unknown),
+                           "unknown_ids": unknown[:20]},
             "ok": fts == "ok" and not any(counts.values())}

@@ -23,6 +23,7 @@ import libcore  # noqa: E402
 
 def main():
     ap = argparse.ArgumentParser(prog="lib", description="agent-friendly document library")
+    ap.add_argument("--version", action="version", version=f"stacks {libcore.VERSION}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("ingest", help="add files or a directory")
@@ -78,6 +79,12 @@ def main():
     p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("verify", help="check the index against the files on disk")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("domains", help="active domains, with document counts")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("reindex-aliases", help="rebuild old-id aliases from the sidecars")
     p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("stats", help="library size")
@@ -210,6 +217,22 @@ def main():
                 if count:
                     print(f"  {key}: {count}  {res['problems'][key][:5]}")
         sys.exit(0 if res["ok"] else 1)
+    if a.cmd == "domains":
+        rows = libcore.domains()
+        if a.json:
+            print(json.dumps(rows, indent=1))
+        else:
+            for r in rows:
+                last = (r["last_added"] or "")[:10]
+                print(f"{r['name']:16s} {r['documents']:4d} docs  "
+                      f"{r['words']:8,d} words  last {last}")
+            print(f"{len(rows)} domain(s)")
+        return
+    if a.cmd == "reindex-aliases":
+        res = libcore.reindex_aliases()
+        print(json.dumps(res, indent=1) if a.json else
+              f"{res['aliases']} alias(es) rebuilt")
+        return
     if a.cmd == "stats":
         res = libcore.stats()
         print(json.dumps(res, indent=1) if a.json else

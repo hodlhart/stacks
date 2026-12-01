@@ -1,7 +1,8 @@
 # MCP server
 
 Stacks serves MCP over Streamable HTTP at `/mcp`, on the same port and in the same process
-as the REST API. The server exposes eight tools: `search`, `list_documents`, `get_document`,
+as the REST API, and reports the same version in the handshake as `GET /api/version`. The
+server exposes nine tools: `search`, `list_domains`, `list_documents`, `get_document`,
 `get_chunk`, `diff_document`, `verify_library`, `stats` and `ingest_text`.
 
 ## 1. Create a token
@@ -15,7 +16,7 @@ token instead; it can search and read but not ingest or delete. Tokens are re-re
 every request, so a new one works immediately — no restart.
 
 Give each agent its own token rather than sharing one. Nothing limits how many agents
-use the server at once — reads are concurrent, writes are serialised by SQLite — and the
+use the server at once — reads are concurrent, writes are serialized by SQLite — and the
 token name is stamped on every document that agent stores, so the library itself says who
 added what. `search` and `list_documents` take `added_by` to filter on it.
 
@@ -78,8 +79,13 @@ The tool descriptions carry the working rules; this is the short version.
   trimmed for ranking, not for quoting.
 - **Cite the chunk id** (`chunk:<doc>:<ord>`) or the document id (`doc:<id>`).
 - **Store what it relied on.** `ingest_text` takes `content`, `title`, `source_url`,
-  `domain` and `tags`; passing `source_url` is what keeps the citation reproducible
-  months later.
+  `domain` and `tags`. `source_url` is required and must be `http`, `https`, `internal` or
+  `file`; for material with no linkable source, pass `allow_no_source: true` deliberately.
+  That is what keeps the citation reproducible months later.
+- **Call `list_domains` before choosing a domain.** Reusing an existing name keeps the
+  corpus from growing both `research` and `research-notes`.
+- **Old ids still resolve.** A replaced `doc:` id returns `resolved_from`; a moved chunk
+  returns `passage_moved: true`, so re-search instead of quoting the wrong paragraph.
 - **Check before trusting.** `diff_document` shows what changed in a source;
   `verify_library` checks the index against the files on disk.
 - `get_document` returns at most 20,000 characters by default and says `truncated: true`
@@ -107,4 +113,4 @@ sudo stacks-token add research --scopes read
 
 A read-only token can call every read tool and gets `403 read-only token` from
 `ingest_text` and `DELETE /api/doc/...`. That is the right scope for an agent that
-summarises, compares or answers questions but should never change the library.
+summarizes, compares or answers questions but should never change the library.

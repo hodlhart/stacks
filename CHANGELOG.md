@@ -2,6 +2,54 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.3.0 — 2026-12-01
+
+**Citation lifetime**
+
+- Old document ids resolve after a replacement: `doc_alias(old_id, new_id, at, by)` is
+  written in the same transaction as the insert, and `open_doc` / `read_chunk` follow it
+  (ten hops, cycle-safe), returning `resolved_from`, `resolved_at` and `resolved_by`.
+- `chunk:<old>:<n>` resolves to the replacement document and sets `passage_moved: true`.
+  Ordinals do not survive a rewrite, so the caller is told rather than handed a different
+  paragraph as if it were the one it asked for.
+- Delete writes `meta/<id>.gone.json` with who and when, and `/api/doc` answers 410 with
+  that record instead of 404. `verify` does not count tombstones as orphans.
+- `lib reindex-aliases` rebuilds the alias table from the `replaces` field in each sidecar.
+
+**Dates and attribution**
+
+- Replace keeps `added_at` (first seen) and `added_by` (the document's contributor) and
+  records `updated_at` / `updated_by` for the replacement; `fetched_at` is the current
+  copy's fetch time.
+- `verify` reports `provenance.missing_source` and `provenance.unknown_contributor` without
+  failing, so legacy gaps are visible instead of implied away.
+
+**Identity**
+
+- `VERSION` in `libcore`, `GET /api/version`, `lib --version`, `stats.version` and the MCP
+  handshake carry the same string. A test fails when the changelog's top version and
+  `VERSION` disagree.
+
+**Enforcement**
+
+- MCP `ingest_text` requires `source_url` (http, https, internal or file) unless the caller
+  passes `allow_no_source=True`. Local file ingests are unaffected: they record
+  `source_path`, and the HTTP ingest route still accepts files.
+
+## 0.2.2 — 2026-12-01
+
+**Core**
+
+- `domains()`: active domains with document count, word count and last-added time, ordered
+  by size. Built from a `group by` over the docs table, so a domain with no documents
+  never appears.
+
+**Surfaces**
+
+- `GET /api/domains`, MCP `list_domains`, and `lib domains`. The MCP instructions tell an
+  agent to call `list_domains` before choosing a domain for `ingest_text`, so filing reuses
+  an existing name instead of inventing a near-duplicate.
+
 ## 0.2.1 — 2026-12-01
 
 **Core**

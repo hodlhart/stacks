@@ -16,6 +16,11 @@ All endpoints except `/healthz` need `Authorization: Bearer <token>`.
 | GET | `/api/chunk/<doc>/<ord>` | read | one chunk |
 | POST | `/api/ingest` | write | `{content}` or `{content_b64}` + filename, title, domain, source_url, source_path, tags; attributed to the calling token |
 | DELETE | `/api/doc/<id>` | write | remove document, text, sidecar and original; answers 410 on a later read |
+| GET | `/api/verify` | read | index and files agree? |
+| GET | `/api/activity?days=90` | read | documents and words added per day |
+| GET | `/api/breakdown` | read | file types, tags, sizes, chunk shapes |
+| GET | `/api/trends?days=90&limit=10` | read | top and zero-result search queries |
+| GET | `/ui` | none | dashboard page; sign in with a read token |
 
 ```bash
 TOKEN="<the token printed by stacks-token add>"

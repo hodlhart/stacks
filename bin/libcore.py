@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover - stdlib always present
 
 CHUNK_WORDS = 650
 OVERLAP_WORDS = 80
-VERSION = "0.3.4"
+VERSION = "0.4.0"
 
 # Words that carry no signal in an FTS query. Used only by the relaxed second pass,
 # never to rewrite a strict query the caller typed on purpose.
@@ -250,6 +250,10 @@ def connect():
       heading, text, content='chunks', content_rowid='id',
       tokenize="unicode61 remove_diacritics 2");
     create index if not exists idx_chunks_doc on chunks(doc_id, ord);
+    create table if not exists search_log(
+      id integer primary key autoincrement, ts text, client text,
+      query text, hits int, relaxed int);
+    create index if not exists idx_search_log_ts on search_log(ts);
     """)
     # Added after the first release. CREATE TABLE IF NOT EXISTS never adds a
     # column to an existing database, so migrate on every connect.
@@ -567,6 +571,98 @@ def domains():
     db.close()
     return [{"name": r[0], "documents": r[1], "words": r[2], "last_added": r[3]}
             for r in rows]
+
+
+def activity(days=90):
+    """Documents added per day, for the dashboard's activity chart."""
+    days = max(1, min(int(days), 3650))
+    db = connect()
+    rows = db.execute("select substr(added_at,1,10) as day, count(*), coalesce(sum(words),0)"
+                      " from docs where added_at >= date('now', ?)"
+                      " group by day order by day", (f"-{days} days",)).fetchall()
+    db.close()
+    return [{"date": r[0], "documents": r[1], "words": r[2]} for r in rows]
+
+
+def breakdown():
+    """Type, tag, size and chunk-shape distributions for the dashboard."""
+    db = connect()
+    kinds = dict(db.execute(
+        "select coalesce(nullif(kind,''),'?') as k, count(*) from docs group by k"
+        " order by 2 desc").fetchall())
+    tag_counts = {}
+    for (raw,) in db.execute("select coalesce(tags,'') from docs"):
+        for tag in raw.split(","):
+            tag = tag.strip()
+            if tag:
+                tag_counts[tag] = tag_counts.get(tag, 0) + 1
+    buckets = {"<10 KB": 0, "10-100 KB": 0, "100 KB-1 MB": 0, "1-10 MB": 0, ">10 MB": 0}
+    for (size,) in db.execute("select coalesce(size,0) from docs"):
+        if size < 10_000:
+            buckets["<10 KB"] += 1
+        elif size < 100_000:
+            buckets["10-100 KB"] += 1
+        elif size < 1_000_000:
+            buckets["100 KB-1 MB"] += 1
+        elif size < 10_000_000:
+            buckets["1-10 MB"] += 1
+        else:
+            buckets[">10 MB"] += 1
+    sizes = sorted(len(t.split()) for (t,) in db.execute("select text from chunks"))
+    chunk_words = {
+        "min": sizes[0] if sizes else 0,
+        "median": sizes[len(sizes) // 2] if sizes else 0,
+        "max": sizes[-1] if sizes else 0,
+        "over_target": sum(1 for s in sizes if s > CHUNK_WORDS + OVERLAP_WORDS),
+    }
+    db.close()
+    return {"kinds": kinds,
+            "tags": [{"tag": t, "documents": c}
+                     for t, c in sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:30]],
+            "size_buckets": buckets, "chunk_words": chunk_words, "chunks": len(sizes)}
+
+
+def log_search(query, hits, relaxed=False, client=""):
+    """Record one search. Best effort: a dashboard signal must never fail a query."""
+    if not query or not query.strip():
+        return
+    try:
+        db = connect()
+        db.execute("insert into search_log(ts,client,query,hits,relaxed) values(?,?,?,?,?)",
+                   (datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    (client or "")[:60], query.strip()[:300], int(hits), 1 if relaxed else 0))
+        db.execute("delete from search_log where ts < datetime('now','-180 days')")
+        db.commit()
+        db.close()
+    except sqlite3.Error:
+        pass
+
+
+def search_trends(days=90, limit=10):
+    """What agents asked for, and what they asked for and did not find."""
+    days = max(1, min(int(days), 3650))
+    limit = max(1, min(int(limit), 50))
+    db = connect()
+    top = db.execute(
+        "select lower(trim(query)) as q, count(*) as c,"
+        " sum(case when hits=0 then 1 else 0 end) as z"
+        " from search_log where ts >= date('now', ?)"
+        " group by q order by c desc, q limit ?", (f"-{days} days", limit)).fetchall()
+    zero = db.execute(
+        "select lower(trim(query)) as q, count(*) as c from search_log"
+        " where ts >= date('now', ?) and hits=0 group by q order by c desc, q limit ?",
+        (f"-{days} days", limit)).fetchall()
+    daily = db.execute(
+        "select substr(ts,1,10) as d, count(*), sum(case when hits=0 then 1 else 0 end)"
+        " from search_log where ts >= date('now', ?) group by d order by d",
+        (f"-{days} days",)).fetchall()
+    total = db.execute("select count(*) from search_log where ts >= date('now', ?)",
+                       (f"-{days} days",)).fetchone()[0]
+    db.close()
+    return {"total": total,
+            "top": [{"query": r[0], "count": r[1], "zero": r[2] or 0} for r in top],
+            "zero_result": [{"query": r[0], "count": r[1]} for r in zero],
+            "daily": [{"date": r[0], "searches": r[1], "zero": r[2] or 0} for r in daily]}
 
 
 def _resolve(db, doc_id, limit=10):

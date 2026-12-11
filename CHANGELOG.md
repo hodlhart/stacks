@@ -2,6 +2,18 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.4.0 (2026-12-11)
+
+- Human dashboard at `/ui`: overview cards, activity chart, topics, contributors,
+  file-type and chunk-shape breakdowns, search trends, recent documents, a search box
+  and a document reader. It signs in with any token that has read access, kept in an
+  HttpOnly cookie; the cookie is accepted for safe requests only, so a page can read
+  the library but never write to it.
+- New read endpoints: `/api/activity`, `/api/breakdown`, `/api/trends`.
+- Searches are recorded (query, hit count, relaxed flag, client) in a `search_log`
+  table so the dashboard can show what agents ask for and what they ask for and do
+  not find. `STACKS_SEARCH_LOG=0` turns it off; entries older than 180 days are pruned.
+
 ## 0.3.4 (2026-12-11)
 
 - `lib reindex-chunks` re-extracts a document's stored original and rebuilds its chunk

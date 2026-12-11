@@ -87,6 +87,59 @@ class SurfaceScopeTest(unittest.TestCase):
         self.assertTrue(res["hits"])
         self.assertTrue(res["relaxed"])
 
+    def test_ui_page_serves_html(self):
+        from starlette.testclient import TestClient
+        res = TestClient(libserver.app).get("/ui")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("Stacks", res.text)
+        self.assertIn("Search trends", res.text)
+
+    def test_cookie_login_reads_but_cannot_write(self):
+        from starlette.testclient import TestClient
+        client = TestClient(libserver.app)
+        login = client.post("/ui/login", json={"token": "read-token"})
+        self.assertEqual(login.status_code, 200)
+        self.assertIn("stacks_session", login.cookies)
+        self.assertEqual(client.get("/api/stats").status_code, 200)
+        # The cookie is accepted for safe requests only.
+        write = client.post("/api/ingest", json={"content": "x", "filename": "x.md",
+                                                 "title": "x"})
+        self.assertEqual(write.status_code, 401)
+
+    def test_ui_login_rejects_an_unknown_token(self):
+        from starlette.testclient import TestClient
+        res = TestClient(libserver.app).post("/ui/login", json={"token": "nope"})
+        self.assertEqual(res.status_code, 401)
+
+    def test_activity_and_breakdown_endpoints(self):
+        from starlette.testclient import TestClient
+        client = TestClient(libserver.app)
+        headers = {"Authorization": "Bearer write-token"}
+        client.post("/api/ingest", json={"content": "activity body", "filename": "a.md",
+                                         "title": "activity", "domain": "ops"},
+                    headers=headers)
+        activity = client.get("/api/activity?days=30", headers=headers).json()
+        self.assertGreaterEqual(sum(a["documents"] for a in activity["activity"]), 1)
+        breakdown = client.get("/api/breakdown", headers=headers).json()
+        self.assertIn("md", breakdown["kinds"])
+        self.assertGreaterEqual(breakdown["chunk_words"]["max"], 1)
+
+    def test_search_is_logged_for_trends(self):
+        from starlette.testclient import TestClient
+        client = TestClient(libserver.app)
+        headers = {"Authorization": "Bearer write-token"}
+        client.post("/api/ingest", json={"content": "trend body about caves",
+                                         "filename": "t.md", "title": "trend",
+                                         "domain": "ops"}, headers=headers)
+        client.get("/api/search?q=caves", headers=headers)
+        client.get("/api/search?q=notfoundanywhere", headers=headers)
+        trends = client.get("/api/trends?days=90", headers=headers).json()
+        self.assertGreaterEqual(trends["total"], 2)
+        queries = {row["query"] for row in trends["top"]}
+        self.assertIn("caves", queries)
+        zero = {row["query"] for row in trends["zero_result"]}
+        self.assertIn("notfoundanywhere", zero)
+
 
 if __name__ == "__main__":
     unittest.main()

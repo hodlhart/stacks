@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.routing import Mount, Route
 
 from mcp.server import MCPServer
@@ -44,12 +44,24 @@ def _tokens():
         return {}
 
 
-def client_for(request):
-    """Return (client_name, scopes) or None."""
+def client_for(request, allow_cookie=False):
+    """Return (client_name, scopes) or None.
+
+    The bearer header is the normal credential. The dashboard sets an HttpOnly
+    cookie instead, because a browser cannot attach a header to a page load; the
+    cookie is accepted for safe requests only, so a page can read the library but
+    can never trigger a write.
+    """
     header = request.headers.get("authorization", "")
-    if not header.lower().startswith("bearer "):
+    presented = None
+    if header.lower().startswith("bearer "):
+        presented = header[7:].strip().encode()
+    elif allow_cookie:
+        cookie = request.cookies.get("stacks_session", "")
+        if cookie:
+            presented = cookie.encode()
+    if not presented:
         return None
-    presented = header[7:].strip().encode()
     for name, rec in _tokens().items():
         if hmac.compare_digest(presented, str(rec.get("token", "")).encode()):
             return name, set(rec.get("scopes", ["read"]))
@@ -68,7 +80,8 @@ def _write_denied():
 
 
 def _require(request, scope="read"):
-    who = client_for(request)
+    who = client_for(request, allow_cookie=(scope == "read"
+                                            and request.method in ("GET", "HEAD")))
     if not who:
         return None, _deny()
     name, scopes = who
@@ -131,6 +144,8 @@ async def api_search(request):
         added_by=p.get("added_by") or None,
         meta=meta,
     )
+    if os.environ.get("STACKS_SEARCH_LOG", "1") != "0":
+        libcore.log_search(q, len(hits), bool(meta.get("relaxed")), who or "")
     return JSONResponse({"query": q, "hits": hits, **meta})
 
 
@@ -324,6 +339,76 @@ async def api_diff(request):
     return JSONResponse(res)
 
 
+# ------------------------------------------------------------------- UI
+UI_FILE = Path(__file__).resolve().parent / "ui" / "index.html"
+
+
+async def ui_page(request):
+    if not UI_FILE.is_file():
+        return _deny(500, "dashboard asset is missing")
+    return FileResponse(UI_FILE, media_type="text/html")
+
+
+async def ui_login(request):
+    """Exchange a token for an HttpOnly session cookie (dashboard only)."""
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _deny(400, "invalid json")
+    presented = str(payload.get("token") or "").strip().encode()
+    name, scopes = None, set()
+    for client, rec in _tokens().items():
+        if hmac.compare_digest(presented, str(rec.get("token", "")).encode()):
+            name, scopes = client, set(rec.get("scopes", ["read"]))
+            break
+    if not name:
+        return _deny(401, "unknown token")
+    if not ({"read", "write"} & scopes):
+        return _deny(403, "token has no read scope")
+    response = JSONResponse({"ok": True, "client": name})
+    response.set_cookie("stacks_session", presented.decode(), httponly=True,
+                        samesite="lax", max_age=30 * 24 * 3600, path="/")
+    return response
+
+
+async def ui_logout(request):
+    response = RedirectResponse("/ui", status_code=303)
+    response.delete_cookie("stacks_session", path="/")
+    return response
+
+
+# ------------------------------------------------------------------ metrics
+async def api_activity(request):
+    who, err = _require(request)
+    if err:
+        return err
+    try:
+        days = min(max(int(request.query_params.get("days", 90)), 1), 1825)
+    except ValueError:
+        days = 90
+    return JSONResponse({"days": days, "activity": libcore.activity(days)})
+
+
+async def api_breakdown(request):
+    who, err = _require(request)
+    if err:
+        return err
+    return JSONResponse(libcore.breakdown())
+
+
+async def api_trends(request):
+    who, err = _require(request)
+    if err:
+        return err
+    p = request.query_params
+    try:
+        days = min(max(int(p.get("days", 90)), 1), 1825)
+        limit = min(max(int(p.get("limit", 10)), 1), 50)
+    except ValueError:
+        days, limit = 90, 10
+    return JSONResponse({"days": days, **libcore.search_trends(days, limit)})
+
+
 # ------------------------------------------------------------------- MCP
 mcp = MCPServer(
     name="stacks",
@@ -355,6 +440,8 @@ def search(query: str, domain: str | None = None, since: str | None = None,
     meta = {}
     hits = libcore.search(query, limit=limit, domain=domain, since=since,
                           full=bool(full), tag=tag, added_by=added_by, meta=meta)
+    if os.environ.get("STACKS_SEARCH_LOG", "1") != "0":
+        libcore.log_search(query, len(hits), bool(meta.get("relaxed")), CLIENT.get())
     return {"query": query, "count": len(hits), "hits": hits, **meta}
 
 
@@ -584,6 +671,12 @@ app = Starlette(
         Route("/api/doc/{doc_id:path}", api_doc),
         Route("/api/chunk/{doc_id}/{ord}", api_chunk),
         Route("/api/ingest", api_ingest, methods=["POST"]),
+        Route("/ui", ui_page),
+        Route("/ui/login", ui_login, methods=["POST"]),
+        Route("/ui/logout", ui_logout),
+        Route("/api/activity", api_activity),
+        Route("/api/breakdown", api_breakdown),
+        Route("/api/trends", api_trends),
         Mount("/", app=mcp_app),
     ],
     lifespan=lifespan,

@@ -11,6 +11,7 @@ Set these in `/etc/stacks/stacks.env` (read by the service) or in the environmen
 | `STACKS_AUDIT` | `/var/log/stacks/ingest.jsonl` | audit log |
 | `STACKS_PORT` | `8765` | port, used for host checks too |
 | `STACKS_ALLOWED_HOSTS` | auto | comma-separated `host:port` values the MCP transport accepts |
+| `STACKS_SEARCH_LOG` | `1` | record searches for the dashboard's trend panels; `0` disables |
 | `STACKS_ALLOWED_ORIGINS` | localhost | comma-separated origins for browser clients |
 | `STACKS_MAX_BODY` | `26214400` | largest accepted ingest body, bytes |
 

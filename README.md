@@ -103,6 +103,17 @@ and every document it adds is stamped with its token name. The MCP handshake and
 [MCP server](docs/mcp.md) has the client-specific forms, the read-only walkthrough and the
 failure table. An agent that cannot speak MCP can use `lib-remote` over the same HTTP API.
 
+## Dashboard
+
+`/ui` is a read-only view for the person who owns the library: totals, activity over
+the last 90 days, topics, contributors, file types and chunk shape, search trends, the
+recent documents, a search box and a document reader.
+
+Open `http://<host>:8765/ui` and paste any token with read access. The token is kept in
+an HttpOnly cookie and is accepted for safe requests only, so the dashboard can read the
+library but can never ingest or delete. Search trends come from the `search_log` table
+agents fill as they query; set `STACKS_SEARCH_LOG=0` to stop recording.
+
 ## Requirements
 
 Linux with systemd, Python 3.10+, and a package manager (apt, dnf, yum or zypper). The

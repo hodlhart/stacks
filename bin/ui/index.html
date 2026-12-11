@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stacks</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1c2430; --muted: #6b7786;
+    --line: #e3e7ec; --accent: #2f6f6b; --accent-soft: #dceceb; --warn: #a4552f;
+    --radius: 10px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161b; --panel: #1a2027; --ink: #e7ecf1; --muted: #97a3b1;
+      --line: #2a323c; --accent: #6fb6b0; --accent-soft: #223634; --warn: #d08a63;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  header {
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+    padding: 18px 24px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  .brand { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+  .brand span { color: var(--accent); }
+  header .stats { color: var(--muted); font-size: 13px; }
+  header .spacer { flex: 1; }
+  header a, header button.link {
+    color: var(--muted); text-decoration: none; font: inherit; background: none;
+    border: 0; cursor: pointer; padding: 0;
+  }
+  header a:hover, header button.link:hover { color: var(--ink); }
+  main { max-width: 1180px; margin: 0 auto; padding: 22px 24px 48px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px;
+  }
+  .card .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 24px; font-weight: 640; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; margin-top: 14px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 16px 18px; margin-top: 14px;
+  }
+  .panel h2 { margin: 0 0 2px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+  .panel .sub { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+  .chart { display: flex; align-items: flex-end; gap: 2px; height: 110px; padding-top: 6px; }
+  .chart .bar { flex: 1; min-width: 2px; background: var(--accent); opacity: 0.75; border-radius: 2px 2px 0 0; }
+  .chart .bar:hover { opacity: 1; }
+  .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 6px; }
+  .bars { display: grid; gap: 8px; }
+  .bar-row { display: grid; grid-template-columns: 150px 1fr 64px; gap: 10px; align-items: center; }
+  .bar-row .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-row .track { background: var(--accent-soft); border-radius: 4px; height: 10px; overflow: hidden; }
+  .bar-row .fill { background: var(--accent); height: 100%; }
+  .bar-row .num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .doc-link { color: var(--accent); cursor: pointer; text-decoration: none; }
+  .doc-link:hover { text-decoration: underline; }
+  .muted { color: var(--muted); }
+  .pill { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; font-size: 11px; color: var(--muted); }
+  .searchbar { display: flex; gap: 8px; }
+  .searchbar input {
+    flex: 1; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--bg); color: var(--ink); font: inherit;
+  }
+  .searchbar input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  .searchbar button, .btn {
+    padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+    color: var(--ink); font: inherit; cursor: pointer;
+  }
+  .searchbar button:hover, .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .hit { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .hit:last-child { border-bottom: 0; }
+  .hit .title { font-weight: 600; }
+  .hit .snip { color: var(--muted); margin-top: 3px; }
+  .hit .snip b { color: var(--ink); font-weight: 600; }
+  .empty { color: var(--muted); padding: 10px 0; }
+  .error { color: var(--warn); }
+  #docBody { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.55; max-height: 60vh; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  #login {
+    position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; padding: 24px;
+  }
+  #login .box { width: min(420px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px; }
+  #login h1 { margin: 0 0 4px; font-size: 20px; }
+  #login p { color: var(--muted); margin: 0 0 16px; font-size: 13px; }
+  #login input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; margin-bottom: 10px; }
+  #login button { width: 100%; padding: 10px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="login" hidden>
+  <form class="box" id="loginForm">
+    <h1>Stacks</h1>
+    <p>Paste an agent token with read access. It is kept in an HttpOnly cookie on this browser.</p>
+    <input id="token" type="password" autocomplete="off" placeholder="token" aria-label="token" required>
+    <button type="submit">Open dashboard</button>
+    <p id="loginError" class="error" role="alert" style="margin-top:10px"></p>
+  </form>
+</div>
+
+<header>
+  <div class="brand">Stacks<span>.</span></div>
+  <div class="stats" id="headerStats"></div>
+  <div class="spacer"></div>
+  <span class="pill" id="clientPill" hidden></span>
+  <a href="/ui/logout">Sign out</a>
+</header>
+
+<main>
+  <section class="cards" id="cards"></section>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>Activity</h2>
+      <div class="sub" id="activitySub">Documents added per day</div>
+      <div class="chart" id="activityChart"></div>
+      <div class="axis" id="activityAxis"></div>
+    </section>
+    <section class="panel">
+      <h2>Topics</h2>
+      <div class="sub">Documents and words per domain</div>
+      <div class="bars" id="domainBars"></div>
+    </section>
+  </div>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>Contributors</h2>
+      <div class="sub">Who added documents</div>
+      <div class="bars" id="contribBars"></div>
+    </section>
+    <section class="panel">
+      <h2>Shape</h2>
+      <div class="sub">File types, sizes, chunk sizes</div>
+      <div class="bars" id="kindBars"></div>
+      <div class="sub" style="margin-top:14px" id="sizeLine"></div>
+      <div class="sub" id="chunkLine"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Search trends</h2>
+    <div class="sub" id="trendSub">What agents asked for in the last 90 days</div>
+    <div class="grid" style="margin-top:0">
+      <div>
+        <table><thead><tr><th>Query</th><th class="num">Searches</th><th class="num">No results</th></tr></thead><tbody id="topQueries"></tbody></table>
+      </div>
+      <div>
+        <table><thead><tr><th>Asked for, not found</th><th class="num">Count</th></tr></thead><tbody id="zeroQueries"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Search the library</h2>
+    <div class="sub">Reads the same index the agents use</div>
+    <form class="searchbar" id="searchForm">
+      <input id="q" type="search" placeholder="search documents" aria-label="search documents" autocomplete="off">
+      <button type="submit">Search</button>
+    </form>
+    <div id="searchMeta" class="sub"></div>
+    <div id="results"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Recent documents</h2>
+    <div class="sub">Newest first</div>
+    <table>
+      <thead><tr><th>Title</th><th>Topic</th><th class="num">Words</th><th>Added</th><th>By</th></tr></thead>
+      <tbody id="recent"></tbody>
+    </table>
+  </section>
+
+  <section class="panel" id="docPanel" hidden>
+    <h2>Document</h2>
+    <div class="sub" id="docMeta"></div>
+    <div id="docBody"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n || 0).toLocaleString();
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const shortDate = (iso) => (iso || "").slice(0, 10);
+
+async function api(path, opts) {
+  const res = await fetch(path, Object.assign({headers: {"accept": "application/json"}}, opts || {}));
+  if (res.status === 401) { showLogin(); throw new Error("unauthorized"); }
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+  return res.json();
+}
+
+function showLogin() { $("login").hidden = false; }
+function hideLogin() { $("login").hidden = true; }
+
+$("loginForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  $("loginError").textContent = "";
+  try {
+    const res = await fetch("/ui/login", {
+      method: "POST", headers: {"content-type": "application/json"},
+      body: JSON.stringify({token: $("token").value.trim()})
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "login failed");
+    hideLogin();
+    await loadAll();
+  } catch (err) {
+    $("loginError").textContent = err.message;
+  }
+});
+
+function card(label, value) {
+  return `<div class="card"><div class="k">${esc(label)}</div><div class="v">${esc(value)}</div></div>`;
+}
+
+function bars(target, rows, valueKey, labelKey, total) {
+  const max = Math.max(1, ...rows.map((r) => r[valueKey]));
+  target.innerHTML = rows.length ? rows.map((r) => `
+    <div class="bar-row">
+      <div class="label" title="${esc(r[labelKey])}">${esc(r[labelKey])}</div>
+      <div class="track"><div class="fill" style="width:${Math.max(2, (r[valueKey] / max) * 100)}%"></div></div>
+      <div class="num">${fmt(r[valueKey])}${total ? ` <span class="muted">${Math.round((r[valueKey] / total) * 100)}%</span>` : ""}</div>
+    </div>`).join("") : `<div class="empty">Nothing yet.</div>`;
+}
+
+function renderActivity(activity) {
+  const chart = $("activityChart"), axis = $("activityAxis");
+  if (!activity.length) { chart.innerHTML = `<div class="empty">No documents in this window.</div>`; axis.innerHTML = ""; return; }
+  const max = Math.max(1, ...activity.map((a) => a.documents));
+  chart.innerHTML = activity.map((a) =>
+    `<div class="bar" style="height:${Math.max(2, (a.documents / max) * 100)}%" title="${esc(a.date)}: ${a.documents} document(s), ${fmt(a.words)} words"></div>`
+  ).join("");
+  axis.innerHTML = `<span>${esc(activity[0].date)}</span><span>${esc(activity[activity.length - 1].date)}</span>`;
+}
+
+function renderDocs(docs) {
+  $("recent").innerHTML = docs.length ? docs.map((d) => `
+    <tr>
+      <td><a class="doc-link" data-doc="${esc(d.doc_id)}">${esc(d.title)}</a></td>
+      <td class="muted">${esc(d.domain || "inbox")}</td>
+      <td class="num">${fmt(d.words)}</td>
+      <td class="muted">${esc(shortDate(d.added_at))}</td>
+      <td class="muted">${esc(d.added_by || "unknown")}</td>
+    </tr>`).join("") : `<tr><td colspan="5" class="empty">No documents yet.</td></tr>`;
+}
+
+function renderTrends(t) {
+  $("trendSub").textContent = t.total
+    ? `${fmt(t.total)} searches in the last 90 days`
+    : "No searches recorded yet — agent queries will appear here.";
+  $("topQueries").innerHTML = t.top.length ? t.top.map((r) => `
+    <tr><td>${esc(r.query)}</td><td class="num">${fmt(r.count)}</td><td class="num muted">${r.zero ? fmt(r.zero) : ""}</td></tr>`).join("")
+    : `<tr><td colspan="3" class="empty">Nothing yet.</td></tr>`;
+  $("zeroQueries").innerHTML = t.zero_result.length ? t.zero_result.map((r) => `
+    <tr><td>${esc(r.query)}</td><td class="num">${fmt(r.count)}</td></tr>`).join("")
+    : `<tr><td colspan="2" class="empty">No zero-result queries.</td></tr>`;
+}
+
+function renderBreakdown(b) {
+  $("kindBars").innerHTML = Object.entries(b.kinds || {}).slice(0, 6).map(([k, v]) => `
+    <div class="bar-row"><div class="label">${esc(k)}</div>
+    <div class="track"><div class="fill" style="width:${Math.max(2, (v / Math.max(1, ...Object.values(b.kinds))) * 100)}%"></div></div>
+    <div class="num">${fmt(v)}</div></div>`).join("") || `<div class="empty">Nothing yet.</div>`;
+  $("sizeLine").textContent = "Sizes: " + Object.entries(b.size_buckets || {}).map(([k, v]) => `${k} ${v}`).join(" · ");
+  const c = b.chunk_words || {};
+  $("chunkLine").textContent = `Chunks: ${fmt(b.chunks)} · median ${fmt(c.median)} words · largest ${fmt(c.max)} · over target ${fmt(c.over_target)}`;
+}
+
+async function openDoc(id) {
+  const doc = await api(`/api/doc/${encodeURIComponent(id)}?text=1`);
+  $("docPanel").hidden = false;
+  $("docMeta").textContent = [
+    doc.doc_id, doc.domain, doc.kind, `${fmt(doc.words)} words`,
+    doc.added_by ? `added by ${doc.added_by}` : "",
+    doc.source_url || ""
+  ].filter(Boolean).join("  ·  ");
+  $("docBody").textContent = doc.text || "";
+  $("docPanel").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+document.addEventListener("click", (ev) => {
+  const link = ev.target.closest("[data-doc]");
+  if (link) { ev.preventDefault(); openDoc(link.dataset.doc).catch((e) => alert(e.message)); }
+});
+
+$("searchForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const q = $("q").value.trim();
+  if (!q) return;
+  $("searchMeta").textContent = "Searching…";
+  $("results").innerHTML = "";
+  try {
+    const res = await api(`/api/search?q=${encodeURIComponent(q)}&limit=10`);
+    const notes = [];
+    if (res.relaxed) notes.push("widened to any term");
+    if (res.parse_error) notes.push("query could not be parsed: " + res.parse_error);
+    $("searchMeta").textContent = `${res.hits.length} result(s)${notes.length ? " · " + notes.join(" · ") : ""}`;
+    $("results").innerHTML = res.hits.length ? res.hits.map((h) => `
+      <div class="hit">
+        <div class="title"><a class="doc-link" data-doc="${esc(h.doc_id)}">${esc(h.title)}</a>
+          <span class="muted">· ${esc(h.domain || "inbox")}${h.heading ? " · " + esc(h.heading) : ""}</span></div>
+        <div class="snip">${esc(h.snippet || "").replace(/\[([^\]]+)\]/g, "<b>$1</b>")}</div>
+      </div>`).join("") : `<div class="empty">Nothing matched.</div>`;
+  } catch (err) {
+    $("searchMeta").textContent = "";
+    $("results").innerHTML = `<div class="error">${esc(err.message)}</div>`;
+  }
+});
+
+async function loadAll() {
+  const [stats, domains, activity, breakdown, trends, docs] = await Promise.all([
+    api("/api/stats"), api("/api/domains"), api("/api/activity?days=90"),
+    api("/api/breakdown"), api("/api/trends?days=90"), api("/api/docs?limit=12")
+  ]);
+  hideLogin();
+  $("headerStats").textContent = `v${stats.version} · ${fmt(stats.documents)} documents · ${fmt(stats.chunks)} chunks · ${fmt(stats.words)} words`;
+  $("cards").innerHTML = [
+    card("Documents", fmt(stats.documents)),
+    card("Chunks", fmt(stats.chunks)),
+    card("Words", fmt(stats.words)),
+    card("Topics", Object.keys(stats.domains || {}).length),
+    card("Contributors", Object.keys(stats.contributors || {}).length),
+    card("Storage", `${(stats.bytes / 1e6).toFixed(1)} MB`)
+  ].join("");
+  const total = stats.documents || 1;
+  bars($("domainBars"), (domains.domains || []).slice(0, 8), "documents", "name", total);
+  bars($("contribBars"), Object.entries(stats.contributors || {}).map(([name, count]) => ({name, count})), "count", "name", total);
+  renderActivity(activity.activity || []);
+  renderBreakdown(breakdown);
+  renderTrends(trends);
+  renderDocs(docs.documents || []);
+}
+
+loadAll().catch((err) => { if (err.message !== "unauthorized") console.error(err); });
+</script>
+</body>
+</html>

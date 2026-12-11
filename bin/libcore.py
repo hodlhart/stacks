@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover - stdlib always present
 
 CHUNK_WORDS = 650
 OVERLAP_WORDS = 80
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 
 # Words that carry no signal in an FTS query. Used only by the relaxed second pass,
 # never to rewrite a strict query the caller typed on purpose.
@@ -833,6 +833,80 @@ def reindex_aliases():
     db.commit()
     db.close()
     return {"aliases": written}
+
+
+def reindex_chunks(doc_id=None, dry_run=False, only_oversized=True):
+    """Re-extract stored originals and rebuild the chunk rows for existing documents.
+
+    The chunker improves over time, but a document keeps the chunk boundaries it was
+    given when it was ingested. This rewrites chunks and the FTS index in place —
+    ids, provenance, tags and aliases are untouched — so a chunking fix reaches the
+    documents already in the library. `only_oversized` limits the pass to documents
+    holding at least one chunk larger than the normal target plus overlap.
+    """
+    db = connect()
+    rows = (db.execute("select id,path,title from docs where id=?", (doc_id,)).fetchall()
+            if doc_id else
+            db.execute("select id,path,title from docs order by id").fetchall())
+    cutoff = CHUNK_WORDS + OVERLAP_WORDS
+    rewritten = unchanged = 0
+    missing, skipped = [], []
+    before_max = after_max = 0
+    for did, path, _title in rows:
+        current = db.execute("select heading,text,page_from,page_to from chunks"
+                             " where doc_id=? order by ord", (did,)).fetchall()
+        cur_max = max((len(r[1].split()) for r in current), default=0)
+        before_max = max(before_max, cur_max)
+        if only_oversized and cur_max <= cutoff:
+            unchanged += 1
+            continue
+        original = _root / path
+        if not original.is_file():
+            missing.append(did)
+            continue
+        fn = EXTRACTORS.get(original.suffix.lower())
+        if not fn:
+            skipped.append(did)
+            continue
+        try:
+            blocks = fn(str(original))
+        except Exception as exc:  # noqa: BLE001
+            print(f"extract failed: {path}: {exc}", file=sys.stderr)
+            skipped.append(did)
+            continue
+        flat = []
+        for b in blocks:
+            for sb in split_blocks(b["text"].strip()):
+                sb["page"] = b.get("page")
+                flat.append(sb)
+        chunks = chunk_blocks([b for b in flat if b["text"].strip()])
+        if not chunks:
+            skipped.append(did)
+            continue
+        after_max = max(after_max, max(len(c["text"].split()) for c in chunks))
+        if dry_run:
+            rewritten += 1
+            continue
+        # Same order as delete_doc: remove the FTS rows before the chunks they index,
+        # then insert the new rows and re-add them to the index.
+        db.execute("insert into chunks_fts(chunks_fts, rowid, heading, text) "
+                   "select 'delete', id, heading, text from chunks where doc_id=?", (did,))
+        db.execute("delete from chunks where doc_id=?", (did,))
+        for i, c in enumerate(chunks):
+            db.execute("insert into chunks(doc_id,ord,heading,text,page_from,page_to)"
+                       " values(?,?,?,?,?,?)",
+                       (did, i, c["heading"], c["text"], c["page_from"], c["page_to"]))
+        db.execute("insert into chunks_fts(rowid,heading,text) select id,heading,text"
+                   " from chunks where doc_id=?", (did,))
+        db.execute("update docs set words=? where id=?",
+                   (sum(len(c["text"].split()) for c in chunks), did))
+        db.commit()
+        rewritten += 1
+    db.close()
+    return {"documents": len(rows), "rewritten": rewritten, "unchanged": unchanged,
+            "skipped": len(skipped), "missing_original": missing,
+            "before_max_words": before_max, "after_max_words": after_max,
+            "dry_run": bool(dry_run)}
 
 
 def verify():

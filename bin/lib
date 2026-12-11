@@ -87,6 +87,13 @@ def main():
     p = sub.add_parser("reindex-aliases", help="rebuild old-id aliases from the sidecars")
     p.add_argument("--json", action="store_true")
 
+    p = sub.add_parser("reindex-chunks", help="re-split existing chunks after a chunker change")
+    p.add_argument("--doc", help="only this document id")
+    p.add_argument("--all", action="store_true",
+                   help="re-chunk every document, not only the oversized ones")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--json", action="store_true")
+
     p = sub.add_parser("stats", help="library size")
     p.add_argument("--json", action="store_true")
 
@@ -232,6 +239,20 @@ def main():
         res = libcore.reindex_aliases()
         print(json.dumps(res, indent=1) if a.json else
               f"{res['aliases']} alias(es) rebuilt")
+        return
+    if a.cmd == "reindex-chunks":
+        res = libcore.reindex_chunks(doc_id=a.doc, dry_run=a.dry_run,
+                                     only_oversized=not a.all)
+        if a.json:
+            print(json.dumps(res, indent=1))
+        else:
+            verb = "would re-chunk" if res["dry_run"] else "re-chunked"
+            print(f"{verb} {res['rewritten']} document(s); {res['unchanged']} already within target")
+            print(f"largest chunk: {res['before_max_words']} -> {res['after_max_words']} words")
+            if res["skipped"]:
+                print(f"skipped (unreadable or unsupported): {res['skipped']}")
+            if res["missing_original"]:
+                print(f"missing originals: {len(res['missing_original'])}")
         return
     if a.cmd == "stats":
         res = libcore.stats()

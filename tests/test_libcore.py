@@ -349,6 +349,36 @@ class CoreTest(unittest.TestCase):
         for piece in pieces[:-1]:
             self.assertTrue(piece.rstrip().endswith("."))
 
+    def test_reindex_chunks_rewrites_a_legacy_oversized_chunk(self):
+        body = " ".join(["legacy"] * 3000)
+        p = self.write("legacy.md", body + "\n")
+        res = libcore.ingest(str(p), domain="ops")
+        db = sqlite3.connect(self.root / "index" / "library.db")
+        db.execute("delete from chunks where doc_id=?", (res["id"],))
+        db.execute("insert into chunks(doc_id,ord,heading,text,page_from,page_to)"
+                   " values(?,?,?,?,?,?)", (res["id"], 0, "", body, None, None))
+        db.execute("insert into chunks_fts(chunks_fts) values('rebuild')")
+        db.commit()
+        db.close()
+
+        dry = libcore.reindex_chunks(doc_id=res["id"], dry_run=True)
+        self.assertEqual(dry["rewritten"], 1)
+        db = sqlite3.connect(self.root / "index" / "library.db")
+        sizes = [len(t.split()) for (t,) in db.execute(
+            "select text from chunks where doc_id=?", (res["id"],))]
+        db.close()
+        self.assertEqual(max(sizes), 3000)  # dry run wrote nothing
+
+        out = libcore.reindex_chunks(doc_id=res["id"])
+        self.assertEqual(out["rewritten"], 1)
+        db = sqlite3.connect(self.root / "index" / "library.db")
+        sizes = [len(t.split()) for (t,) in db.execute(
+            "select text from chunks where doc_id=?", (res["id"],))]
+        db.close()
+        self.assertGreater(len(sizes), 1)
+        self.assertLessEqual(max(sizes), libcore.CHUNK_WORDS + libcore.OVERLAP_WORDS)
+        self.assertIn("legacy", libcore.search("legacy")[0]["snippet"])
+
 
 if __name__ == "__main__":
     unittest.main()

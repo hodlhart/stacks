@@ -2,6 +2,14 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.3.4 (2026-12-11)
+
+- `lib reindex-chunks` re-extracts a document's stored original and rebuilds its chunk
+  rows and FTS entries in place, so a chunker change reaches the documents already in
+  the library without changing ids, provenance, tags or citation aliases. It targets
+  documents holding a chunk over the target size, supports `--doc`, `--dry-run` and
+  `--all`, and reports the largest chunk before and after.
+
 ## 0.3.3 (2026-12-11)
 
 - MCP tools now enforce token scopes. `ingest_text` refuses a token without `write`;

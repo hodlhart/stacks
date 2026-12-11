@@ -235,14 +235,24 @@ function bars(target, rows, valueKey, labelKey, total) {
     </div>`).join("") : `<div class="empty">Nothing yet.</div>`;
 }
 
-function renderActivity(activity) {
+function renderActivity(activity, days) {
   const chart = $("activityChart"), axis = $("activityAxis");
-  if (!activity.length) { chart.innerHTML = `<div class="empty">No documents in this window.</div>`; axis.innerHTML = ""; return; }
-  const max = Math.max(1, ...activity.map((a) => a.documents));
-  chart.innerHTML = activity.map((a) =>
-    `<div class="bar" style="height:${Math.max(2, (a.documents / max) * 100)}%" title="${esc(a.date)}: ${a.documents} document(s), ${fmt(a.words)} words"></div>`
+  const byDate = Object.fromEntries(activity.map((a) => [a.date, a]));
+  const series = [];
+  const end = new Date();
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(end);
+    d.setDate(end.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    series.push(byDate[key] || {date: key, documents: 0, words: 0});
+  }
+  const total = series.reduce((n, a) => n + a.documents, 0);
+  $("activitySub").textContent = `Documents added per day · ${fmt(total)} in the last ${days} days`;
+  const max = Math.max(1, ...series.map((a) => a.documents));
+  chart.innerHTML = series.map((a) =>
+    `<div class="bar" style="height:${a.documents ? Math.max(4, (a.documents / max) * 100) : 1}%;opacity:${a.documents ? 0.85 : 0.18}" title="${esc(a.date)}: ${a.documents} document(s), ${fmt(a.words)} words"></div>`
   ).join("");
-  axis.innerHTML = `<span>${esc(activity[0].date)}</span><span>${esc(activity[activity.length - 1].date)}</span>`;
+  axis.innerHTML = `<span>${esc(series[0].date)}</span><span>peak ${max} / day</span><span>${esc(series[series.length - 1].date)}</span>`;
 }
 
 function renderDocs(docs) {
@@ -337,7 +347,7 @@ async function loadAll() {
   const total = stats.documents || 1;
   bars($("domainBars"), (domains.domains || []).slice(0, 8), "documents", "name", total);
   bars($("contribBars"), Object.entries(stats.contributors || {}).map(([name, count]) => ({name, count})), "count", "name", total);
-  renderActivity(activity.activity || []);
+  renderActivity(activity.activity || [], activity.days || 90);
   renderBreakdown(breakdown);
   renderTrends(trends);
   renderDocs(docs.documents || []);

@@ -2,6 +2,12 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.4.1 (2026-12-11)
+
+- The dashboard's activity chart now draws the whole selected window, with empty days
+  at zero height, instead of plotting only the days that had documents. It also shows
+  the window total and the busiest day, so a sparse library still reads correctly.
+
 ## 0.4.0 (2026-12-11)
 
 - Human dashboard at `/ui`: overview cards, activity chart, topics, contributors,

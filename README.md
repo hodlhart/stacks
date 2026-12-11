@@ -18,7 +18,8 @@ collected by the agents that use it.
 Each agent adds what it finds. Stacks records where it came from, keeps the original
 untouched, extracts the text, and indexes every chunk in one SQLite file. Any agent with a
 token can search that index, read exact passages, and cite a `doc:` or `chunk:` id that
-still resolves after the source changes.
+still resolves after the source changes. A read-only dashboard at `/ui` shows the same
+library as topics, activity and search trends.
 
 ## How it works
 
@@ -36,6 +37,9 @@ still resolves after the source changes.
                  │                  │                  │
                lib                /api/*              /mcp
           local filesystem     bearer tokens      tools for agents
+                                   ▲
+                                 /ui
+                          browser dashboard (read-only)
 ```
 
 Ingest hashes the bytes first, so ingesting the same file twice stores nothing new.

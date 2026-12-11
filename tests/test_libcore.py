@@ -308,6 +308,47 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(again["id"], first["id"])
         self.assertEqual(again["added_by"], "research")
 
+    def test_natural_language_query_is_relaxed_and_reported(self):
+        p = self.write("hosts.md", "The allowed hosts list is set in stacks.env.\n")
+        libcore.ingest(str(p), domain="ops")
+        meta = {}
+        hits = libcore.search("how do I configure the allowed hosts", meta=meta)
+        self.assertTrue(hits)
+        self.assertTrue(meta["relaxed"])
+        self.assertIsNone(meta["parse_error"])
+        self.assertIn("allowed", meta["terms"])
+
+    def test_keyword_query_is_not_relaxed(self):
+        p = self.write("hosts.md", "The allowed hosts list is set in stacks.env.\n")
+        libcore.ingest(str(p), domain="ops")
+        meta = {}
+        hits = libcore.search("allowed hosts", meta=meta)
+        self.assertTrue(hits)
+        self.assertFalse(meta["relaxed"])
+
+    def test_unparseable_query_reports_an_error(self):
+        p = self.write("hosts.md", "The allowed hosts list is set in stacks.env.\n")
+        libcore.ingest(str(p), domain="ops")
+        meta = {}
+        libcore.search("(", meta=meta)
+        self.assertTrue(meta["parse_error"])
+
+    def test_long_block_is_split_before_chunking(self):
+        text = " ".join(["word"] * (libcore.CHUNK_WORDS * 3))
+        pieces = libcore.split_oversized(text)
+        self.assertGreater(len(pieces), 1)
+        self.assertTrue(all(len(p.split()) <= libcore.CHUNK_WORDS for p in pieces))
+        chunks = libcore.chunk_blocks([{"heading": "big", "text": text, "page": None}])
+        self.assertLessEqual(max(len(c["text"].split()) for c in chunks),
+                             libcore.CHUNK_WORDS + libcore.OVERLAP_WORDS)
+
+    def test_split_keeps_sentences_together(self):
+        sentence = "This is a sentence about caves. "
+        text = sentence * 400
+        pieces = libcore.split_oversized(text)
+        for piece in pieces[:-1]:
+            self.assertTrue(piece.rstrip().endswith("."))
+
 
 if __name__ == "__main__":
     unittest.main()

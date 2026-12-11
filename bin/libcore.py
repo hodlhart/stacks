@@ -27,7 +27,16 @@ except ImportError:  # pragma: no cover - stdlib always present
 
 CHUNK_WORDS = 650
 OVERLAP_WORDS = 80
-VERSION = "0.3.2"
+VERSION = "0.3.3"
+
+# Words that carry no signal in an FTS query. Used only by the relaxed second pass,
+# never to rewrite a strict query the caller typed on purpose.
+STOPWORDS = frozenset("""
+a an and are as at be been but by can could did do does for from had has have how i if
+in into is it its me my of on or our shall should so than that the their them then
+there these they this to us was we were what when where which who why will with would
+you your
+""".split())
 
 _root = Path(os.environ.get("LIBRARY_ROOT", Path.home() / "library"))
 
@@ -141,6 +150,43 @@ def split_blocks(text):
     return out
 
 
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+
+
+def split_oversized(text, limit=CHUNK_WORDS):
+    """Split one block into pieces of at most `limit` words.
+
+    `split_blocks` keeps a paragraph intact, and a PDF page or a scraped article can
+    be one block of several thousand words. `chunk_blocks` only flushes *between*
+    blocks, so without this a single block became a single enormous chunk: bad for
+    BM25, unusable through `get_chunk`, and hostile to an agent's context window.
+    Sentence boundaries are preferred; a single sentence over the limit is split on
+    word count.
+    """
+    if len(text.split()) <= limit:
+        return [text]
+    pieces, cur, cur_words = [], [], 0
+    for sentence in _SENTENCE_BREAK.split(text):
+        words = sentence.split()
+        if not words:
+            continue
+        if len(words) > limit:  # one runaway sentence: split by words
+            if cur:
+                pieces.append(" ".join(cur))
+                cur, cur_words = [], 0
+            for i in range(0, len(words), limit):
+                pieces.append(" ".join(words[i:i + limit]))
+            continue
+        if cur_words + len(words) > limit and cur:
+            pieces.append(" ".join(cur))
+            cur, cur_words = [], 0
+        cur.append(sentence.strip())
+        cur_words += len(words)
+    if cur:
+        pieces.append(" ".join(cur))
+    return [p for p in pieces if p.strip()]
+
+
 def chunk_blocks(blocks):
     """Accumulate blocks into ~CHUNK_WORDS chunks with a little overlap."""
     chunks, cur, cur_words, cur_page = [], [], 0, None
@@ -164,15 +210,17 @@ def chunk_blocks(blocks):
         cur_page = cur[-1].get("page") if cur else None
 
     for b in blocks:
-        words = len(b["text"].split())
-        if cur_page is None:
-            cur_page = b.get("page")
-        if cur_words + words > CHUNK_WORDS and cur:
-            flush()
-        cur.append(b)
-        cur_words += words
-        if cur_words >= CHUNK_WORDS:
-            flush()
+        for piece in split_oversized(b["text"]):
+            words = len(piece.split())
+            if cur_page is None:
+                cur_page = b.get("page")
+            if cur_words + words > CHUNK_WORDS and cur:
+                flush()
+            cur.append({"text": piece, "heading": b.get("heading", ""),
+                        "page": b.get("page")})
+            cur_words += words
+            if cur_words >= CHUNK_WORDS:
+                flush()
     if cur:
         text = "\n\n".join(b["text"] for b in cur).strip()
         if text:
@@ -399,9 +447,7 @@ def ingest(path, domain="inbox", tags=(), source_url="", title="", replace=None,
 
 
 # ---------------------------------------------------------------- search
-def search(query, limit=8, domain=None, since=None, full=False, tag=None, added_by=None):
-    db = connect()
-    sql = """select c.id, c.doc_id, c.ord, c.heading, c.page_from, c.page_to,
+_SEARCH_HEAD = """select c.id, c.doc_id, c.ord, c.heading, c.page_from, c.page_to,
                     d.title, d.domain, d.path, d.source_url, d.fetched_at,
                     snippet(chunks_fts, 1, '[', ']', '...', 14) as snip,
                     bm25(chunks_fts, 2.0, 1.0) as score, d.added_by
@@ -409,7 +455,27 @@ def search(query, limit=8, domain=None, since=None, full=False, tag=None, added_
              join chunks c on c.id = chunks_fts.rowid
              join docs d on d.id = c.doc_id
              where chunks_fts match ?"""
-    params = [query]
+
+
+def _search_terms(query):
+    """Words worth retrying when the strict query finds nothing."""
+    return [t for t in re.findall(r"[A-Za-z0-9_]+", query)
+            if len(t) > 1 and t.lower() not in STOPWORDS]
+
+
+def search(query, limit=8, domain=None, since=None, full=False, tag=None, added_by=None,
+           meta=None):
+    """BM25 search, with a relaxed second pass for natural-language questions.
+
+    FTS5 ANDs bare terms: "allowed hosts" matches, "how do I configure allowed
+    hosts" matches nothing. When the strict query returns fewer than `limit` hits,
+    the meaningful terms are retried OR-joined, and `meta["relaxed"]` reports which
+    pass produced the rows. A query FTS5 cannot parse at all lands in
+    `meta["parse_error"]` rather than looking like an empty library.
+    """
+    db = connect()
+    sql = _SEARCH_HEAD
+    params = []
     if domain:
         sql += " and d.domain = ?"
         params.append(domain)
@@ -423,17 +489,38 @@ def search(query, limit=8, domain=None, since=None, full=False, tag=None, added_
         sql += " and coalesce(nullif(d.added_by,''),'unknown') = ?"
         params.append(added_by)
     sql += " order by score limit ?"
-    params.append(limit)
-    try:
-        rows = db.execute(sql, params).fetchall()
-    except sqlite3.OperationalError:
-        rows = []
-    if not rows:
-        safe = " ".join('"%s"' % t.replace('"', "") for t in query.split())
+
+    def run(fts_query):
+        return db.execute(sql, [fts_query] + params + [limit]).fetchall()
+
+    terms = _search_terms(query)
+    rows, parse_error, relaxed = [], None, False
+    candidates = [query]
+    if terms:
+        candidates.append(" ".join(f'"{t}"' for t in terms))
+    for candidate in candidates:
+        if not candidate.strip():
+            continue
         try:
-            rows = db.execute(sql, [safe] + params[1:]).fetchall()
-        except sqlite3.OperationalError:
-            rows = []
+            rows = run(candidate)
+        except sqlite3.OperationalError as exc:
+            parse_error, rows = str(exc), []
+            continue
+        parse_error = None
+        if rows:
+            break
+
+    # Second pass: OR the meaningful terms. Only worth it when the strict pass
+    # came up short and there is more than one term to widen.
+    if len(rows) < limit and len(terms) > 1:
+        try:
+            wider = run(" OR ".join(f'"{t}"' for t in terms))
+        except sqlite3.OperationalError as exc:
+            parse_error = parse_error or str(exc)
+        else:
+            if len(wider) > len(rows):
+                rows, relaxed, parse_error = wider, True, None
+
     out = []
     for r in rows:
         out.append({
@@ -448,6 +535,10 @@ def search(query, limit=8, domain=None, since=None, full=False, tag=None, added_
             "score": round(-r[12], 4),
         })
     db.close()
+    if meta is not None:
+        meta["relaxed"] = relaxed
+        meta["parse_error"] = parse_error
+        meta["terms"] = terms
     return out
 
 

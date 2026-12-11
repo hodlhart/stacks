@@ -38,6 +38,15 @@ fetched, and `updated_at` / `updated_by` describe the last replacement (empty if
 replaced). A replaced document keeps its `added_by`: the contributor belongs to the
 document, while `updated_by` names whoever changed it.
 
+## Search behaviour
+
+`/api/search` (and the `search` tool) runs the query as typed first. When that returns
+fewer than `limit` hits, it retries the meaningful terms OR-joined and sets
+`"relaxed": true` in the response — so a question like "how do I configure allowed
+hosts" finds the passage that "allowed hosts" finds. `"parse_error"` is non-null when
+FTS5 could not parse the query at all, which is different from a query that simply
+matched nothing.
+
 ## Old ids
 
 `GET /api/doc/<id>` resolves a replaced id to the current document and adds

@@ -30,6 +30,11 @@ AUDIT_LOG = Path(os.environ.get("STACKS_AUDIT", "/var/log/stacks/ingest.jsonl"))
 MAX_BODY = int(os.environ.get("STACKS_MAX_BODY", 25 * 1024 * 1024))
 
 CLIENT = ContextVar("client", default="unknown")
+# Scopes of the token that authenticated the current MCP request. The middleware
+# sets this from the same token record it matches; tool handlers check it before
+# writing. Without it, a read-only token could ingest through MCP while the same
+# token was refused by every REST write route.
+SCOPES = ContextVar("scopes", default=frozenset())
 
 
 def _tokens():
@@ -53,6 +58,13 @@ def client_for(request):
 
 def _deny(status=401, msg="unauthorized"):
     return JSONResponse({"error": msg}, status_code=status)
+
+
+def _write_denied():
+    """Refuse a write tool call when the MCP token is read-only."""
+    if "write" not in SCOPES.get():
+        return {"error": "read-only token"}
+    return None
 
 
 def _require(request, scope="read"):
@@ -108,6 +120,7 @@ async def api_search(request):
         limit = min(int(p.get("limit", 8)), 50)
     except ValueError:
         limit = 8
+    meta = {}
     hits = libcore.search(
         q,
         limit=limit,
@@ -116,8 +129,9 @@ async def api_search(request):
         full=p.get("full") in ("1", "true", "yes"),
         tag=p.get("tag") or None,
         added_by=p.get("added_by") or None,
+        meta=meta,
     )
-    return JSONResponse({"query": q, "hits": hits})
+    return JSONResponse({"query": q, "hits": hits, **meta})
 
 
 async def api_domains(request):
@@ -338,9 +352,10 @@ def search(query: str, domain: str | None = None, since: str | None = None,
     the token that ingested the document.
     """
     limit = max(1, min(int(limit or 8), 50))
+    meta = {}
     hits = libcore.search(query, limit=limit, domain=domain, since=since,
-                          full=bool(full), tag=tag, added_by=added_by)
-    return {"query": query, "count": len(hits), "hits": hits}
+                          full=bool(full), tag=tag, added_by=added_by, meta=meta)
+    return {"query": query, "count": len(hits), "hits": hits, **meta}
 
 
 @mcp.tool()
@@ -440,6 +455,9 @@ def ingest_text(content: str, title: str, domain: str = "inbox",
     inherits its title, domain and source_url, and the old one is removed only after
     the new one is stored. Use diff_document first to see what changed.
     """
+    denied = _write_denied()
+    if denied:
+        return denied
     if not content or not content.strip():
         return {"error": "content is empty"}
     if not source_url:
@@ -543,6 +561,7 @@ class MCPAuthMiddleware:
                 for name, rec in _tokens().items():
                     if hmac.compare_digest(presented, str(rec.get("token", "")).encode()):
                         CLIENT.set(name)
+                        SCOPES.set(frozenset(rec.get("scopes", ["read"])))
                         ok = True
                         break
             if not ok:

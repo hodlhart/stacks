@@ -20,10 +20,11 @@ jobs:
       - name: Shell syntax
         run: bash -n install.sh tests/smoke.sh
 
-      - name: Unit tests
+      - name: Install runtime
+        run: pip install -r requirements.txt
+
+      - name: Unit and surface tests
         run: python -m unittest discover -s tests -v
 
-      - name: Install runtime and import the server
-        run: |
-          pip install -r requirements.txt
-          cd bin && python -c "import libserver; print('app ok')"
+      - name: Import the server
+        run: cd bin && python -c "import libserver; print('app ok')"

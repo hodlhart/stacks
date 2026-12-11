@@ -2,6 +2,24 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.3.3 (2026-12-11)
+
+- MCP tools now enforce token scopes. `ingest_text` refuses a token without `write`;
+  before, the MCP middleware checked only that the token existed, so a read-only token
+  could store documents while every REST write route refused it.
+- Search falls back to an OR pass over the meaningful terms when the strict query comes
+  up short, and reports `relaxed: true`. Natural-language questions such as "how do I
+  configure allowed hosts" now find the passage that "allowed hosts" finds, instead of
+  returning zero hits.
+- A query FTS5 cannot parse is reported as `parse_error` rather than turning into an
+  empty, indistinguishable result.
+- Blocks larger than the chunk target are hard-split on sentence boundaries before
+  chunking. One long PDF page or scraped article can no longer become a single
+  thousands-of-words chunk.
+- Tests: surface tests for scope enforcement on REST and MCP, relaxed-search reporting,
+  parse errors, and chunk splitting. CI installs the server dependencies before running
+  the suite so the surface tests can import the app.
+
 ## 0.3.2 (2026-12-01)
 
 - Docker: `lib-remote` is on `PATH` inside the image, matching the installer, and compose

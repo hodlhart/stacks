@@ -22,6 +22,7 @@ from starlette.routing import Mount, Route
 
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
 
 import libcore
 
@@ -35,6 +36,14 @@ CLIENT = ContextVar("client", default="unknown")
 # writing. Without it, a read-only token could ingest through MCP while the same
 # token was refused by every REST write route.
 SCOPES = ContextVar("scopes", default=frozenset())
+
+# Tool annotations, so a client can tell a safe read from an additive write and from
+# something that removes data without having to parse the docstring.
+READ_ONLY = ToolAnnotations.model_validate({"readOnlyHint": True, "openWorldHint": False})
+WRITE_ADDITIVE = ToolAnnotations.model_validate({"readOnlyHint": False, "destructiveHint": False,
+                                                 "idempotentHint": True, "openWorldHint": False})
+WRITE_DESTRUCTIVE = ToolAnnotations.model_validate({"readOnlyHint": False, "destructiveHint": True,
+                                                    "idempotentHint": True, "openWorldHint": False})
 
 
 def _tokens():
@@ -425,7 +434,7 @@ mcp = MCPServer(
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def search(query: str, domain: str | None = None, since: str | None = None,
            tag: str | None = None, limit: int = 8, full: bool = False,
            added_by: str | None = None) -> dict:
@@ -445,7 +454,7 @@ def search(query: str, domain: str | None = None, since: str | None = None,
     return {"query": query, "count": len(hits), "hits": hits, **meta}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_document(doc_id: str, max_chars: int = 20000) -> dict:
     """Full metadata and text of one document. `doc_id` may be 'doc:<id>' or a bare id.
 
@@ -464,7 +473,7 @@ def get_document(doc_id: str, max_chars: int = 20000) -> dict:
     return {**meta, "text": text, "truncated": truncated}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def get_chunk(doc_id: str, ord: int) -> dict:
     """One chunk by document id and ordinal, untruncated."""
     body = libcore.read_chunk(f"chunk:{doc_id}:{int(ord)}", full=True)
@@ -473,7 +482,7 @@ def get_chunk(doc_id: str, ord: int) -> dict:
     return body
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def diff_document(doc_id: str, content: str, context: int = 3, max_lines: int = 200) -> dict:
     """Compare a stored document with a newer copy of the same text.
 
@@ -491,7 +500,7 @@ def diff_document(doc_id: str, content: str, context: int = 3, max_lines: int = 
     return res
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def verify_library() -> dict:
     """Check the search index and the stored files against each other.
 
@@ -502,13 +511,13 @@ def verify_library() -> dict:
     return libcore.verify()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def stats() -> dict:
     """Library size: documents, chunks, words, bytes, per-domain counts."""
     return libcore.stats()
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def list_domains() -> dict:
     """Active domains in the library, with how many documents each holds.
 
@@ -519,7 +528,7 @@ def list_domains() -> dict:
     return {"domains": rows, "count": len(rows)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY)
 def list_documents(domain: str | None = None, limit: int = 50,
                    added_by: str | None = None) -> dict:
     """Most recently added documents, optionally filtered by domain or contributor."""
@@ -527,7 +536,7 @@ def list_documents(domain: str | None = None, limit: int = 50,
     return {"documents": libcore.list_docs(domain=domain, limit=limit, added_by=added_by)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=WRITE_ADDITIVE)
 def ingest_text(content: str, title: str, domain: str = "inbox",
                 source_url: str = "", tags: list[str] | None = None,
                 replace_doc: str | None = None,
@@ -584,6 +593,63 @@ def ingest_text(content: str, title: str, domain: str = "inbox",
         "bytes": len(content),
     })
     return {"doc_id": f"doc:{result['id']}", **result}
+
+
+@mcp.tool(annotations=READ_ONLY)
+def version() -> dict:
+    """Server name and version, so a client can confirm what it is connected to."""
+    return {"name": "stacks", "version": libcore.VERSION}
+
+
+@mcp.tool(annotations=READ_ONLY)
+def activity(days: int = 90) -> dict:
+    """Documents and words added per day, for reporting on how the library grew."""
+    days = max(1, min(int(days or 90), 1825))
+    return {"days": days, "activity": libcore.activity(days)}
+
+
+@mcp.tool(annotations=READ_ONLY)
+def breakdown() -> dict:
+    """Library shape: file types, tags, size buckets and chunk sizes."""
+    return libcore.breakdown()
+
+
+@mcp.tool(annotations=READ_ONLY)
+def search_trends(days: int = 90, limit: int = 10) -> dict:
+    """What was searched for, and what was searched for and not found.
+
+    `zero_result` is the useful list: those queries describe material the library
+    does not cover yet.
+    """
+    days = max(1, min(int(days or 90), 1825))
+    limit = max(1, min(int(limit or 10), 50))
+    return {"days": days, **libcore.search_trends(days, limit)}
+
+
+@mcp.tool(annotations=WRITE_DESTRUCTIVE)
+def delete_document(doc_id: str) -> dict:
+    """Delete one document: index rows, extracted text, original and sidecar.
+
+    Requires a write token. A tombstone records who removed it and when, so a
+    citation that no longer resolves can still explain what happened to it.
+    """
+    denied = _write_denied()
+    if denied:
+        return denied
+    res = libcore.delete_doc(doc_id, actor=CLIENT.get())
+    if res.get("status") == "missing":
+        return {"error": f"no such document: {doc_id}"}
+    _audit({
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "client": CLIENT.get(),
+        "action": "delete",
+        "doc_id": res["doc_id"],
+        "status": res["status"],
+        "source_url": res.get("source_url", ""),
+        "files_removed": len(res.get("removed", [])),
+        "via": "mcp",
+    })
+    return res
 
 
 def _allowed_hosts():

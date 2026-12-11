@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover - stdlib always present
 
 CHUNK_WORDS = 650
 OVERLAP_WORDS = 80
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 # Words that carry no signal in an FTS query. Used only by the relaxed second pass,
 # never to rewrite a strict query the caller typed on purpose.

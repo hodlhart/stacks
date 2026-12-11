@@ -140,6 +140,46 @@ class SurfaceScopeTest(unittest.TestCase):
         zero = {row["query"] for row in trends["zero_result"]}
         self.assertIn("notfoundanywhere", zero)
 
+    def test_rest_parity_tools_exist(self):
+        names = {tool.name for tool in libserver.mcp._tool_manager.list_tools()}
+        self.assertTrue({"version", "activity", "breakdown", "search_trends",
+                         "delete_document"} <= names)
+
+    def test_tool_annotations_mark_reads_and_destructive_writes(self):
+        tools = {tool.name: tool for tool in libserver.mcp._tool_manager.list_tools()}
+        self.assertTrue(tools["search"].annotations.read_only_hint)
+        self.assertTrue(tools["version"].annotations.read_only_hint)
+        self.assertTrue(tools["delete_document"].annotations.destructive_hint)
+        self.assertFalse(tools["ingest_text"].annotations.destructive_hint)
+
+    def test_delete_tool_requires_write_scope(self):
+        token = libserver.SCOPES.set(frozenset({"read"}))
+        libserver.CLIENT.set("reader")
+        try:
+            res = libserver.delete_document("doc:whatever")
+        finally:
+            libserver.SCOPES.reset(token)
+        self.assertEqual(res, {"error": "read-only token"})
+
+    def test_delete_tool_removes_a_document(self):
+        token = libserver.SCOPES.set(frozenset({"read", "write"}))
+        libserver.CLIENT.set("writer")
+        try:
+            made = libserver.ingest_text(content="delete me", title="gone", domain="ops",
+                                         source_url="internal:gone")
+            res = libserver.delete_document(made["doc_id"])
+            after = libserver.get_document(made["doc_id"])
+        finally:
+            libserver.SCOPES.reset(token)
+        self.assertEqual(res["status"], "deleted")
+        self.assertIn("error", after)
+
+    def test_version_and_metric_tools(self):
+        self.assertEqual(libserver.version()["version"], libcore.VERSION)
+        self.assertIn("activity", libserver.activity(30))
+        self.assertIn("kinds", libserver.breakdown())
+        self.assertIn("top", libserver.search_trends(30))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,8 +2,9 @@
 
 Stacks serves MCP over Streamable HTTP at `/mcp`, on the same port and in the same process
 as the REST API, and reports the same version in the handshake as `GET /api/version`. The
-server exposes nine tools: `search`, `list_domains`, `list_documents`, `get_document`,
-`get_chunk`, `diff_document`, `verify_library`, `stats` and `ingest_text`.
+server exposes fourteen tools: `search`, `list_domains`, `list_documents`, `get_document`,
+`get_chunk`, `diff_document`, `verify_library`, `stats`, `version`, `activity`,
+`breakdown`, `search_trends`, `ingest_text` and `delete_document`.
 
 ## 1. Create a token
 
@@ -58,7 +59,7 @@ machine; a LAN name or address when it does not.
 Ask the client to list tools, then call `stats`. A correct answer looks like
 `{"documents": 25, "chunks": 87, ...}`. Some clients namespace tools as
 `<server>__<tool>` (for example `stacks__search` or `stacks__get_document`), and some use a
-`mcp__<server>__<tool>` form. Either way, the tool names are the eight listed above.
+`mcp__<server>__<tool>` form. Either way, the names are the fourteen listed above.
 
 If the tools do not appear:
 
@@ -112,5 +113,5 @@ sudo stacks-token add research --scopes read
 ```
 
 A read-only token can call every read tool and gets `403 read-only token` from
-`ingest_text` and `DELETE /api/doc/...`. That is the right scope for an agent that
+`ingest_text`, `delete_document` and `DELETE /api/doc/...`. That is the right scope for an agent that
 summarizes, compares or answers questions but should never change the library.

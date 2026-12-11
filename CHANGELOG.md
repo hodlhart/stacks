@@ -2,6 +2,15 @@
 
 All notable changes to Stacks. Dates are ISO 8601.
 
+## 0.5.0 (2026-12-11)
+
+- MCP now covers the full authenticated API. Added `version`, `activity`, `breakdown`,
+  `search_trends` and `delete_document`; fourteen tools total. `delete_document`
+  requires write scope, leaves the same tombstone as the REST delete, and is audited.
+- Tool annotations: reads carry `readOnlyHint`, `ingest_text` is additive and
+  idempotent, `delete_document` is destructive, so a client can tell them apart
+  without parsing the description.
+
 ## 0.4.1 (2026-12-11)
 
 - The dashboard's activity chart now draws the whole selected window, with empty days
